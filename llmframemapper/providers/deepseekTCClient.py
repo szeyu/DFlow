@@ -11,7 +11,7 @@ class DeepSeekTCClient:
             self, 
             model: str, 
             prompt: str,
-            system_prompt: str = None,
+            system_prompt: str = "You are a helpful assistant",
             ) -> str:
         content = None
         headers = {
