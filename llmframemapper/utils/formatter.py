@@ -1,11 +1,14 @@
 # llmframemapper/utils/formatter.py
 
-import pandas as pd
-
 def format_prompt(
         prompt_template: str,
         input_columns: list[str],
-        row: pd.Series,
+        row,
         ) -> str:
-    context = {col: f"{col}: {row[col]}" for col in input_columns}
+    if hasattr(row, 'to_dict'):  # pandas Series
+        row_dict = row.to_dict()
+    else:  # dict-like object or polars row
+        row_dict = dict(row) if not isinstance(row, dict) else row
+    
+    context = {col: row_dict[col] for col in input_columns}
     return prompt_template.format(**context)
