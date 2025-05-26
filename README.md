@@ -38,7 +38,8 @@ df = mapper.map_column(
     df,
     input_columns=["review"],
     output_column="sentiment",
-    template="What is the sentiment of this review? {review}",
+    system_prompt="You are a helpful assistant.",
+    prompt_template="What is the sentiment of this review? {review}, leave the answer in positive, negative or neutral only",
     provider="openai",
     model="gpt-4.1-nano"
 )
