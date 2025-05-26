@@ -11,7 +11,7 @@ class OpenAIClient:
             self,
             model: str,
             prompt: str,
-            system_prompt: str = None,
+            system_prompt: str = "You are a helpful assistant",
             ) -> str:
         response = self.client.chat.completions.create(
             model=model,

@@ -30,10 +30,10 @@ df = mapper.map_column(
     df,
     input_columns=["review"],
     output_column="sentiment",
-    prompt_template="What is the sentiment of this review? {review}, leave the answer in positive, negative or neutral only",
+    prompt_template="What is the sentiment of this review? Review:{review}, leave the answer in positive, negative or neutral only",
     
-    # provider="openai",
-    # model="gpt-4.1-nano"
+    provider="openai",
+    model="gpt-4.1-nano"
 
     # provider="deepseek_tc",
     # model="deepseek-v3"
