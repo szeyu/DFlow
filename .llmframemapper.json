@@ -1,0 +1,58 @@
+{
+  "columns": {
+    "review": {
+      "name": "review",
+      "metadata": {}
+    },
+    "rating": {
+      "name": "rating",
+      "metadata": {}
+    },
+    "sentiment": {
+      "name": "sentiment",
+      "metadata": {
+        "source_columns": [
+          "review"
+        ],
+        "prompt_template": "What is the sentiment of this review? Review:{review}, leave the answer in positive, negative or neutral only",
+        "provider": "gemini",
+        "model": "models/gemini-2.0-flash-lite",
+        "system_prompt": null
+      }
+    },
+    "language": {
+      "name": "language",
+      "metadata": {
+        "source_columns": [
+          "sentiment"
+        ],
+        "prompt_template": "What is the language of this review? Review:{sentiment}. Respond with ONLY one word - either 'English', 'Chinese', or 'Malay'. No additional text, formatting, or punctuation.",
+        "provider": "gemini",
+        "model": "models/gemini-2.0-flash-lite",
+        "system_prompt": null
+      }
+    }
+  },
+  "flow_history": [
+    {
+      "input_columns": [
+        "review"
+      ],
+      "output_column": "sentiment",
+      "prompt_template": "What is the sentiment of this review? Review:{review}, leave the answer in positive, negative or neutral only",
+      "provider": "gemini",
+      "model": "models/gemini-2.0-flash-lite",
+      "system_prompt": null
+    },
+    {
+      "input_columns": [
+        "sentiment"
+      ],
+      "output_column": "language",
+      "prompt_template": "What is the language of this review? Review:{sentiment}. Respond with ONLY one word - either 'English', 'Chinese', or 'Malay'. No additional text, formatting, or punctuation.",
+      "provider": "gemini",
+      "model": "models/gemini-2.0-flash-lite",
+      "system_prompt": null
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+[
+    {
+        "review":"The food was amazing!",
+        "rating":5,
+        "sentiment":"Positive\n",
+        "language":"English\n"
+    },
+    {
+        "review":"Service was slow.",
+        "rating":2,
+        "sentiment":"Negative\n",
+        "language":"English\n"
+    },
+    {
+        "review":"I live in Malaysia",
+        "rating":4,
+        "sentiment":"Neutral\n",
+        "language":"English\n"
+    },
+    {
+        "review":"The atmpshere was great, but the food was just okay.",
+        "rating":3,
+        "sentiment":"Neutral\n",
+        "language":"English\n"
+    },
+    {
+        "review":"The food was delicious, would definitely come back again!",
+        "rating":5,
+        "sentiment":"Positive\n",
+        "language":"English\n"
+    },
+    {
+        "review":"The food was blant, the attitude of the staff was terrible.",
+        "rating":1,
+        "sentiment":"Negative\n",
+        "language":"English\n"
+    }
+]
