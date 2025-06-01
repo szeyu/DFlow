@@ -42,7 +42,11 @@ df = mapper.flow(
     prompt_template="What is the language of this review? Review:{sentiment}. Respond with ONLY one word - either 'English', 'Chinese', or 'Malay'. No additional text, formatting, or punctuation.",
     provider="gemini",
     model="models/gemini-2.0-flash-lite"
-)
+).extract(
+    prompt="Help me to filter the data from the review dataframe where the rating is greater then 3 and the sentiment is positive.",
+    provider="gemini",
+    model="models/gemini-2.0-flash-lite"
+).visualize()
 
 df2 = mapper.get_dataframe()
 print(mapper.get_dataframe())
