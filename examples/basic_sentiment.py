@@ -1,5 +1,6 @@
 # examples/basic_sentiment.py
 
+from llmframemapper import LLMFrameMapper
 import pandas as pd
 import os
 import dotenv
@@ -7,7 +8,6 @@ import sys
 import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from llmframemapper import LLMFrameMapper
 
 dotenv.load_dotenv()
 
@@ -31,12 +31,19 @@ df = mapper.map_column(
     input_columns=["review"],
     output_column="sentiment",
     prompt_template="What is the sentiment of this review? Review:{review}, leave the answer in positive, negative or neutral only",
-    
-    provider="openai",
-    model="gpt-4.1-nano"
+    provider="gemini",
+    model="models/gemini-2.0-flash-lite"
+).flow(
+    input_columns=["sentiment"],
+    output_column="language",
+    prompt_template="What is the language of this review? Review:{sentiment}. Respond with ONLY one word - either 'English', 'Chinese', or 'Malay'. No additional text, formatting, or punctuation.",
+    provider="gemini",
+    model="models/gemini-2.0-flash-lite"
+).extract(
+    prompt="Help me to filter out the reviews where rating is greater than 3 and the sentiment is positive.",
+    provider="gemini",
+    model="models/gemini-2.0-flash-lite"
+).visualize()
 
-    # provider="deepseek_tc",
-    # model="deepseek-v3"
-)
-
-print(df)
+df2 = mapper.get_dataframe()
+print(mapper.get_dataframe())

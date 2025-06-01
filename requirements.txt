@@ -4,3 +4,6 @@ aiohttp
 python-dotenv
 openai
 google-generativeai
+pandasql
+networkx
+pyvis
