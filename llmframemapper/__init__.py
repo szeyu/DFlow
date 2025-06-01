@@ -1,3 +1,3 @@
-from .core import LLMFrameMapper
+from .core import DataFrameFlow
 
-__all__ = ["LLMFrameMapper"]
+__all__ = ["DataFrameFlow"]
