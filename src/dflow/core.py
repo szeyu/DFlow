@@ -1,0 +1,179 @@
+import asyncio
+import warnings
+from collections.abc import Mapping
+from typing import Any, get_args
+
+import pandas as pd
+from pydantic import BaseModel
+from pydantic_ai.models import Model
+
+from dflow._models import resolve_model
+from dflow._outputs import attach_column, attach_fields
+from dflow._prompts import build_jobs, placeholders
+from dflow._runner import ErrorPolicy, MapSpec, RowResult, run_jobs
+
+
+class DFlow:
+    """Add LLM-generated columns to a pandas DataFrame, one model call per row.
+
+    Args:
+        model: A Pydantic AI model string such as ``"openai:gpt-6-luna"``, or a Pydantic AI
+            ``Model`` object. API keys are read from the provider's usual environment variable.
+        concurrency: Maximum number of model calls in flight at once.
+        api_keys: Optional keys by model-string prefix, e.g. ``{"anthropic": "sk-..."}``, used
+            instead of the environment variable for that provider.
+    """
+
+    def __init__(
+        self,
+        model: Model | str,
+        *,
+        concurrency: int = 8,
+        api_keys: Mapping[str, str] | None = None,
+    ) -> None:
+        if concurrency < 1:
+            raise ValueError("concurrency must be at least 1")
+        self.model = model
+        self.concurrency = concurrency
+        self.api_keys = dict(api_keys or {})
+
+    def map_column(
+        self,
+        df: pd.DataFrame,
+        *,
+        prompt: str,
+        output_column: str,
+        output_type: Any = str,
+        system_prompt: str | None = None,
+        on_error: ErrorPolicy = "raise",
+        model: Model | str | None = None,
+    ) -> pd.DataFrame:
+        """Return a copy of ``df`` with ``output_column`` filled by one model call per row.
+
+        ``prompt`` is a ``str.format`` template whose ``{placeholders}`` name columns of ``df``.
+        ``output_type`` is anything Pydantic AI accepts as an output type (``str``,
+        ``Literal[...]``, ``int``, a pydantic model, ...). Use ``amap_column`` inside a running
+        event loop such as a Jupyter notebook.
+        """
+        _refuse_running_loop("amap_column")
+        return asyncio.run(
+            self.amap_column(
+                df,
+                prompt=prompt,
+                output_column=output_column,
+                output_type=output_type,
+                system_prompt=system_prompt,
+                on_error=on_error,
+                model=model,
+            )
+        )
+
+    def map_columns(
+        self,
+        df: pd.DataFrame,
+        *,
+        prompt: str,
+        output_type: type[BaseModel],
+        system_prompt: str | None = None,
+        on_error: ErrorPolicy = "raise",
+        model: Model | str | None = None,
+        prefix: str = "",
+    ) -> pd.DataFrame:
+        """Return a copy of ``df`` with one new column per field of the pydantic ``output_type``.
+
+        Column names are the field names, optionally prefixed with ``prefix``.
+        """
+        _refuse_running_loop("amap_columns")
+        return asyncio.run(
+            self.amap_columns(
+                df,
+                prompt=prompt,
+                output_type=output_type,
+                system_prompt=system_prompt,
+                on_error=on_error,
+                model=model,
+                prefix=prefix,
+            )
+        )
+
+    async def amap_column(
+        self,
+        df: pd.DataFrame,
+        *,
+        prompt: str,
+        output_column: str,
+        output_type: Any = str,
+        system_prompt: str | None = None,
+        on_error: ErrorPolicy = "raise",
+        model: Model | str | None = None,
+    ) -> pd.DataFrame:
+        """Async version of ``map_column``, for notebooks and other running event loops."""
+        results = await self._run(df, prompt, output_type, system_prompt, on_error, model)
+        _warn_failures(results)
+        return attach_column(df, output_column, results)
+
+    async def amap_columns(
+        self,
+        df: pd.DataFrame,
+        *,
+        prompt: str,
+        output_type: type[BaseModel],
+        system_prompt: str | None = None,
+        on_error: ErrorPolicy = "raise",
+        model: Model | str | None = None,
+        prefix: str = "",
+    ) -> pd.DataFrame:
+        """Async version of ``map_columns``, for notebooks and other running event loops."""
+        if not (isinstance(output_type, type) and issubclass(output_type, BaseModel)):
+            raise TypeError(
+                "map_columns needs output_type to be a pydantic BaseModel subclass; "
+                "use map_column for a single value."
+            )
+        results = await self._run(df, prompt, output_type, system_prompt, on_error, model)
+        _warn_failures(results)
+        return attach_fields(df, output_type, results, prefix)
+
+    async def _run(
+        self,
+        df: pd.DataFrame,
+        prompt: str,
+        output_type: Any,
+        system_prompt: str | None,
+        on_error: ErrorPolicy,
+        model: Model | str | None,
+    ) -> list[RowResult]:
+        if on_error not in get_args(ErrorPolicy):
+            raise ValueError(f"on_error must be 'raise' or 'null', got {on_error!r}")
+        names = placeholders(prompt, df.columns)
+        spec = MapSpec(
+            model=resolve_model(model if model is not None else self.model, self.api_keys),
+            system_prompt=system_prompt,
+            output_type=output_type,
+            concurrency=self.concurrency,
+            on_error=on_error,
+        )
+        jobs = build_jobs(df, prompt, names)
+        return await run_jobs(spec, jobs)
+
+
+def _refuse_running_loop(async_name: str) -> None:
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    raise RuntimeError(
+        f"This sync DFlow method was called inside a running event loop (for example a Jupyter "
+        f"notebook). Use the async variant instead: `await flow.{async_name}(...)`."
+    )
+
+
+def _warn_failures(results: list[RowResult]) -> None:
+    failed = [r for r in results if r.error is not None]
+    if failed:
+        first = failed[0]
+        warnings.warn(
+            f"{len(failed)} of {len(results)} rows failed and were left empty; "
+            f"first failure at row {first.index}: {first.error!r}",
+            RuntimeWarning,
+            stacklevel=3,
+        )

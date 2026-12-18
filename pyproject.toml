@@ -1,0 +1,55 @@
+[project]
+name = "dflow-llm"
+version = "0.1.0"
+description = "Add LLM-generated columns to a pandas DataFrame, one model call per row, from a prompt template."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "szeyu" }]
+requires-python = ">=3.11"
+keywords = ["pandas", "dataframe", "llm", "pydantic-ai"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Typing :: Typed",
+]
+dependencies = ["pandas>=2", "pydantic-ai-slim>=2.82,<3"]
+
+[project.optional-dependencies]
+openai = ["pydantic-ai-slim[openai]>=2.82,<3"]
+anthropic = ["pydantic-ai-slim[anthropic]>=2.82,<3"]
+google = ["pydantic-ai-slim[google]>=2.82,<3"]
+openrouter = ["pydantic-ai-slim[openrouter]>=2.82,<3"]
+typesafe = ["pydantic-ai-slim[typesafe]>=2.82,<3"]
+all = ["dflow-llm[openai,anthropic,google,openrouter,typesafe]"]
+
+[project.urls]
+Repository = "https://github.com/szeyu/DFlow"
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio>=1", "ruff>=0.8", "python-dotenv>=1"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/dflow"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/dflow", "tests", "README.md", "LICENSE"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests", "scripts", "skills"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]

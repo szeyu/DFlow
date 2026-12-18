@@ -1,0 +1,154 @@
+---
+name: dflow
+description: Write correct code with the dflow library, which adds LLM-generated columns to a pandas DataFrame (one model call per row, prompt template over other columns). Use when a task asks to label, classify, extract, summarise, translate or score DataFrame rows with an LLM, or when code imports dflow.
+---
+
+# dflow
+
+`DFlow` fills new DataFrame columns with LLM answers, one call per row. It uses Pydantic AI
+for every model call, so models are named with Pydantic AI model strings.
+
+## Install
+
+The bare package has no provider SDK. Pick the extra for the model string prefix:
+
+| Model prefix | Install |
+|---|---|
+| `openai:` | `pip install "dflow-llm[openai]"` |
+| `anthropic:` | `pip install "dflow-llm[anthropic]"` |
+| `google:` | `pip install "dflow-llm[google]"` |
+| `openrouter:` | `pip install "dflow-llm[openrouter]"` |
+| `ollama:` | `pip install "dflow-llm[openai]"` (Ollama is reached through the OpenAI SDK) |
+| `typesafe:` | `pip install "dflow-llm[typesafe]"` |
+
+With uv: `uv add "dflow-llm[openai]"`. A missing SDK raises `ImportError` naming the extra.
+
+Keys come from the provider's environment variable: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`,
+`GOOGLE_API_KEY` (or `GEMINI_API_KEY`), `OPENROUTER_API_KEY`, `TYPESAFE_API_KEY`. Ollama needs
+`OLLAMA_BASE_URL`. To pass a key in code: `DFlow(model=..., api_keys={"openai": "sk-..."})`,
+keyed by the model-string prefix.
+
+## The call
+
+```python
+import pandas as pd
+from dflow import DFlow
+
+df = pd.DataFrame({"review": ["The food was amazing!", "Service was slow."]})
+flow = DFlow(model="openai:gpt-6-luna", concurrency=8)
+
+out = flow.map_column(
+    df,
+    prompt="Summarise this review in five words: {review}",
+    output_column="summary",
+)
+```
+
+- `{placeholders}` in `prompt` are column names. There is no `input_columns` argument.
+- Write a literal brace as `{{` or `}}` (it is `str.format` syntax), e.g. JSON in a prompt.
+- A placeholder that is not a column raises `ValueError` before any model call.
+- `df` is the only positional argument; everything else is keyword-only.
+- It returns a new DataFrame. The input is not modified; index and row order are kept.
+  Always assign the result: `df = flow.map_column(df, ...)`.
+- `system_prompt="..."` sets the instructions for every row.
+- `model=` on a call overrides the instance default for that call.
+
+## Typed output
+
+Pass `output_type` to constrain or type the answer. Pydantic AI validates it and asks the model
+again if the answer does not fit.
+
+```python
+from typing import Literal
+
+out = flow.map_column(
+    df,
+    prompt="Sentiment of this review: {review}",
+    output_column="sentiment",
+    output_type=Literal["positive", "negative", "neutral"],
+)
+```
+
+`int`, `float`, `bool` and pydantic models also work as `output_type` in `map_column`.
+
+## Several columns from one call
+
+Use `map_columns` with a pydantic model; each field becomes a column (name = field name, plus
+optional `prefix=`).
+
+```python
+from pydantic import BaseModel, Field
+
+
+class ReviewFacts(BaseModel):
+    product: str
+    stars: int = Field(ge=1, le=5)
+
+
+out = flow.map_columns(df, prompt="Extract facts from: {review}", output_type=ReviewFacts)
+```
+
+## Chaining
+
+```python
+out = df.pipe(flow.map_column, prompt="Summarise: {review}", output_column="summary").pipe(
+    flow.map_column, prompt="Translate to French: {summary}", output_column="summary_fr"
+)
+```
+
+A later step can use any column an earlier step created.
+
+## Notebooks and async code
+
+The sync methods call `asyncio.run`, which cannot run inside an existing event loop. In Jupyter,
+or any `async def`, use the async variants with `await`:
+
+```python
+out = await flow.amap_column(df, prompt="Summarise: {review}", output_column="summary")
+out = await flow.amap_columns(df, prompt="Extract: {review}", output_type=ReviewFacts)
+```
+
+Calling `map_column` inside a running loop raises `RuntimeError` pointing to `amap_column`.
+
+## Errors
+
+- `on_error="raise"` (default): the first failing row's exception propagates, with a note
+  giving the row position; remaining calls are cancelled and no DataFrame is returned.
+- `on_error="null"`: failed rows are left empty (missing value) and a `RuntimeWarning` reports
+  how many rows failed. Use this for large runs where a few failures are acceptable.
+
+## Offline tests
+
+Use Pydantic AI's test models as `model`; no network or key needed:
+
+```python
+from pydantic_ai.messages import ModelResponse, TextPart
+from pydantic_ai.models.function import FunctionModel
+
+
+def respond(messages, info):
+    return ModelResponse(parts=[TextPart("stub answer")])
+
+
+out = DFlow(model=FunctionModel(respond)).map_column(df, prompt="{review}", output_column="x")
+```
+
+`DFlow(model="test")` uses `TestModel`, which returns placeholder text or schema-valid data.
+
+## Common mistakes
+
+- Forgetting to assign the result (`flow.map_column(df, ...)` alone does nothing to `df`).
+- Using `input_columns=` or `prompt_template=`: these do not exist; use `prompt=`.
+- A model string without a provider prefix (`"gpt-6-luna"`): always `provider:model`.
+- Installing bare `dflow` and expecting `openai:` models to work: install the extra.
+- Unescaped braces in a prompt that contains JSON: double them.
+- Calling sync methods in a notebook: use `await flow.amap_column(...)`.
+- `map_columns` with a non-pydantic `output_type`: raises `TypeError`; use `map_column`.
+- `typesafe:` models (TypeSafe's Jev) answer typed questions and cannot write free text: give
+  them a `Literal` or pydantic `output_type`. With the default `str` the call fails with
+  `ModelFeatureUnsupportedError`.
+
+## Examples
+
+Runnable scripts in `examples/`: `basic_sentiment.py`, `typed_labels.py`, `multi_column.py`.
+Set `DFLOW_MODEL=test` to run them offline.

@@ -1,6 +1,0 @@
-pandas
-polars
-aiohttp
-python-dotenv
-openai
-google-generativeai

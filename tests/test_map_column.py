@@ -1,0 +1,327 @@
+import asyncio
+import re
+import sys
+from collections.abc import Callable
+from typing import Literal
+
+import pandas as pd
+import pytest
+from pydantic import BaseModel
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelResponse,
+    TextPart,
+    ToolCallPart,
+    UserPromptPart,
+)
+from pydantic_ai.models.function import AgentInfo, FunctionModel
+
+from dflow import DFlow
+
+
+def user_prompt(messages: list[ModelMessage]) -> str:
+    """The user prompt of the first request, which is the rendered row template."""
+    for part in messages[0].parts:
+        if isinstance(part, UserPromptPart):
+            return str(part.content)
+    raise AssertionError("no user prompt sent")
+
+
+def text_model(answer: Callable[[str], str]) -> FunctionModel:
+    """A model that answers each prompt in plain text with `answer(prompt)`."""
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        return ModelResponse(parts=[TextPart(answer(user_prompt(messages)))])
+
+    return FunctionModel(respond)
+
+
+def test_fills_new_column_with_answer_per_row() -> None:
+    df = pd.DataFrame({"review": ["good", "bad"]})
+    flow = DFlow(model=text_model(lambda prompt: prompt.upper()))
+
+    out = flow.map_column(df, prompt="{review}", output_column="shout")
+
+    assert out["shout"].tolist() == ["GOOD", "BAD"]
+
+
+def test_input_untouched_and_index_and_order_preserved() -> None:
+    df = pd.DataFrame({"review": ["a", "b", "c"]}, index=["x", "x", "y"])
+    before = df.copy()
+    flow = DFlow(model=text_model(lambda prompt: prompt + "!"))
+
+    out = flow.map_column(df, prompt="{review}", output_column="loud")
+
+    pd.testing.assert_frame_equal(df, before)
+    assert out.index.tolist() == ["x", "x", "y"]
+    assert out["loud"].tolist() == ["a!", "b!", "c!"]
+    assert out["review"].tolist() == ["a", "b", "c"]
+
+
+def test_prompt_sent_contains_that_rows_values() -> None:
+    seen: list[str] = []
+
+    def answer(prompt: str) -> str:
+        seen.append(prompt)
+        return "ok"
+
+    df = pd.DataFrame({"name": ["Ann", "Bob"], "city": ["Oslo", "Rome"]})
+    DFlow(model=text_model(answer)).map_column(
+        df, prompt="{name} lives in {city}.", output_column="x"
+    )
+
+    assert sorted(seen) == ["Ann lives in Oslo.", "Bob lives in Rome."]
+
+
+def counting_model() -> tuple[FunctionModel, list[str]]:
+    calls: list[str] = []
+
+    def answer(prompt: str) -> str:
+        calls.append(prompt)
+        return "ok"
+
+    return text_model(answer), calls
+
+
+@pytest.mark.parametrize("template", ["{revew}", "{review} {0}", "{review.upper}", "{}"])
+def test_bad_placeholder_raises_before_any_model_call(template: str) -> None:
+    model, calls = counting_model()
+    df = pd.DataFrame({"review": ["a", "b"]})
+
+    with pytest.raises(ValueError, match="placeholder"):
+        DFlow(model=model).map_column(df, prompt=template, output_column="x")
+
+    assert calls == []
+
+
+def test_doubled_braces_stay_literal() -> None:
+    model, calls = counting_model()
+    df = pd.DataFrame({"review": ["a"]})
+
+    DFlow(model=model).map_column(df, prompt='{{"text": "{review}"}}', output_column="x")
+
+    assert calls == ['{"text": "a"}']
+
+
+def test_system_prompt_reaches_the_model() -> None:
+    seen: list[str | None] = []
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        seen.append(info.instructions)
+        return ModelResponse(parts=[TextPart("ok")])
+
+    df = pd.DataFrame({"review": ["a"]})
+    DFlow(model=FunctionModel(respond)).map_column(
+        df, prompt="{review}", output_column="x", system_prompt="Answer in French."
+    )
+
+    assert seen == ["Answer in French."]
+
+
+def test_literal_output_type_yields_only_allowed_values() -> None:
+    attempts: list[str] = []
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        # First attempt for each row is off-list; Pydantic AI should reject it and retry.
+        first_try = len(messages) == 1
+        label = "great" if first_try else "positive"
+        attempts.append(label)
+        tool = info.output_tools[0]
+        return ModelResponse(parts=[ToolCallPart(tool.name, {"response": label})])
+
+    df = pd.DataFrame({"review": ["a", "b"]})
+    out = DFlow(model=FunctionModel(respond)).map_column(
+        df,
+        prompt="{review}",
+        output_column="sentiment",
+        output_type=Literal["positive", "negative", "neutral"],
+    )
+
+    assert "great" in attempts
+    assert out["sentiment"].tolist() == ["positive", "positive"]
+
+
+def test_concurrency_is_bounded_and_rows_keep_order() -> None:
+    in_flight = 0
+    peak = 0
+    finished: list[str] = []
+
+    async def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        nonlocal in_flight, peak
+        prompt = user_prompt(messages)
+        in_flight += 1
+        peak = max(peak, in_flight)
+        # Later rows answer sooner, so completion order is the reverse of row order.
+        await asyncio.sleep(0.01 * (10 - int(prompt)))
+        in_flight -= 1
+        finished.append(prompt)
+        return ModelResponse(parts=[TextPart(f"row {prompt}")])
+
+    df = pd.DataFrame({"n": range(10)})
+    out = DFlow(model=FunctionModel(respond), concurrency=3).map_column(
+        df, prompt="{n}", output_column="answer"
+    )
+
+    assert peak == 3
+    assert finished != sorted(finished, key=int)
+    assert out["answer"].tolist() == [f"row {i}" for i in range(10)]
+
+
+def failing_on(bad: str) -> FunctionModel:
+    def answer(prompt: str) -> str:
+        if prompt == bad:
+            raise RuntimeError(f"provider exploded on {prompt}")
+        return prompt.upper()
+
+    return text_model(answer)
+
+
+def test_on_error_null_leaves_cell_empty_and_continues() -> None:
+    df = pd.DataFrame({"review": ["a", "b", "c"]})
+
+    with pytest.warns(RuntimeWarning, match="1 of 3 rows failed"):
+        out = DFlow(model=failing_on("b")).map_column(
+            df, prompt="{review}", output_column="x", on_error="null"
+        )
+
+    assert out["x"].isna().tolist() == [False, True, False]
+    assert out["x"].dropna().tolist() == ["A", "C"]
+
+
+def test_on_error_raise_raises_the_original_error() -> None:
+    df = pd.DataFrame({"review": ["a", "b", "c"]})
+
+    with pytest.raises(RuntimeError, match="provider exploded on b") as caught:
+        DFlow(model=failing_on("b")).map_column(df, prompt="{review}", output_column="x")
+
+    assert any("row 1" in note for note in caught.value.__notes__)
+
+
+def test_unknown_error_policy_is_rejected() -> None:
+    df = pd.DataFrame({"review": ["a"]})
+
+    with pytest.raises(ValueError, match="on_error"):
+        DFlow(model=failing_on("z")).map_column(
+            df,
+            prompt="{review}",
+            output_column="x",
+            on_error="ignore",  # type: ignore[arg-type]
+        )
+
+
+def test_empty_dataframe_returns_empty_with_zero_calls() -> None:
+    model, calls = counting_model()
+    df = pd.DataFrame({"review": pd.Series([], dtype=str)})
+
+    out = DFlow(model=model).map_column(df, prompt="{review}", output_column="x")
+
+    assert calls == []
+    assert out.empty
+    assert list(out.columns) == ["review", "x"]
+
+
+def block_sdk(monkeypatch: pytest.MonkeyPatch, sdk: str, provider_modules: list[str]) -> None:
+    """Make `sdk` unimportable, as if its extra were not installed."""
+    monkeypatch.setitem(sys.modules, sdk, None)
+    for name in list(sys.modules):
+        if any(name == m or name.startswith(m + ".") for m in provider_modules):
+            monkeypatch.delitem(sys.modules, name)
+
+
+@pytest.mark.parametrize(
+    ("model", "sdk", "provider_modules", "extra"),
+    [
+        (
+            "anthropic:claude-haiku-4-5",
+            "anthropic",
+            ["pydantic_ai.providers.anthropic", "pydantic_ai.models.anthropic"],
+            "anthropic",
+        ),
+        (
+            "openrouter:openai/gpt-5.2",
+            "openai",
+            ["pydantic_ai.providers.openrouter", "pydantic_ai.providers.openai"],
+            "openrouter",
+        ),
+        (
+            "ollama:llama3.2",
+            "openai",
+            ["pydantic_ai.providers.ollama", "pydantic_ai.providers.openai"],
+            "openai",
+        ),
+    ],
+)
+def test_missing_provider_sdk_names_the_install_command(
+    monkeypatch: pytest.MonkeyPatch, model: str, sdk: str, provider_modules: list[str], extra: str
+) -> None:
+    block_sdk(monkeypatch, sdk, provider_modules)
+    df = pd.DataFrame({"review": ["a"]})
+
+    with pytest.raises(ImportError, match=re.escape(f'pip install "dflow-llm[{extra}]"')):
+        DFlow(model=model).map_column(df, prompt="{review}", output_column="x")
+
+
+async def test_amap_column_works_inside_a_running_loop() -> None:
+    df = pd.DataFrame({"review": ["a", "b"]})
+    flow = DFlow(model=text_model(str.upper))
+
+    out = await flow.amap_column(df, prompt="{review}", output_column="x")
+
+    assert out["x"].tolist() == ["A", "B"]
+
+
+async def test_sync_call_inside_a_running_loop_points_to_async_variant() -> None:
+    model, calls = counting_model()
+    df = pd.DataFrame({"review": ["a"]})
+
+    with pytest.raises(RuntimeError, match=r"await flow\.amap_column"):
+        DFlow(model=model).map_column(df, prompt="{review}", output_column="x")
+    with pytest.raises(RuntimeError, match=r"await flow\.amap_columns"):
+        DFlow(model=model).map_columns(df, prompt="{review}", output_type=BaseModel)
+
+    assert calls == []
+
+
+def test_per_call_model_overrides_the_default() -> None:
+    default, default_calls = counting_model()
+    df = pd.DataFrame({"review": ["a"]})
+
+    out = DFlow(model=default).map_column(
+        df, prompt="{review}", output_column="x", model=text_model(lambda p: "override")
+    )
+
+    assert out["x"].tolist() == ["override"]
+    assert default_calls == []
+
+
+def test_two_steps_chain_with_pipe() -> None:
+    seen: list[str] = []
+
+    def answer(prompt: str) -> str:
+        seen.append(prompt)
+        return "fr:" + prompt if prompt.startswith("Translate") else "summary"
+
+    flow = DFlow(model=text_model(answer))
+    df = pd.DataFrame({"review": ["long text"]})
+
+    out = df.pipe(flow.map_column, prompt="Summarise {review}", output_column="summary").pipe(
+        flow.map_column, prompt="Translate {summary}", output_column="french"
+    )
+
+    assert seen == ["Summarise long text", "Translate summary"]
+    assert out["french"].tolist() == ["fr:Translate summary"]
+
+
+def test_raised_error_keeps_its_own_cause() -> None:
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        try:
+            raise ConnectionError("socket closed")
+        except ConnectionError as low_level:
+            raise RuntimeError("request failed") from low_level
+
+    df = pd.DataFrame({"review": ["a"]})
+
+    with pytest.raises(RuntimeError, match="request failed") as caught:
+        DFlow(model=FunctionModel(respond)).map_column(df, prompt="{review}", output_column="x")
+
+    assert isinstance(caught.value.__cause__, ConnectionError)
