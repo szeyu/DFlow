@@ -69,8 +69,10 @@ async def test_two_calls_at_once_share_one_budget() -> None:
         results = await _both(flow)
 
     assert not any(isinstance(result, Exception) for result in results)
-    assert len(sent) == 2
-    assert flow.usage.input_tokens == 20
+    # Each call alone would send two rows before reaching the budget, four in all. Sharing one
+    # count stops them after two or three, depending on which answer lands first.
+    assert len(sent) in (2, 3)
+    assert flow.usage.input_tokens == 10 * len(sent)
 
 
 async def _both(flow: DFlow) -> list[object]:
