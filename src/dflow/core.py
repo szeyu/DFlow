@@ -129,7 +129,8 @@ class DFlow:
         """Return a copy of ``df`` with ``output_column`` filled by one model call per row.
 
         ``prompt`` is a template whose ``{placeholders}`` name columns of ``df``. Other text in
-        braces, such as JSON, is kept as written, and ``{name:image}`` or ``{name:document}`` sends that row's file.
+        braces, such as JSON, is kept as written, and ``{name:image}`` or ``{name:document}``
+        sends that row's file.
         ``output_type`` is anything Pydantic AI accepts as an output type (``str``,
         ``Literal[...]``, ``int``, a pydantic model, ...). ``on_error="null"`` leaves a failed
         row's cell empty; a mistake in the setup (unsupported output type, rejected key, unknown
