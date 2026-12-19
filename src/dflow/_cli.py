@@ -34,7 +34,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         return _run(args)
     except KeyboardInterrupt:
-        _fail("interrupted. Run again with --cache FILE to keep the rows that finish.", code=130)
+        kept = (
+            f"The rows that finished are in {args.cache}; run the same command to continue."
+            if args.cache
+            else "Run again with --cache FILE to keep the rows that finish."
+        )
+        _fail(f"interrupted. {kept}", code=130)
     except Exception as exc:
         notes = "".join(f"\n  {note}" for note in getattr(exc, "__notes__", []))
         _fail(f"{type(exc).__name__}: {exc}{notes}")
@@ -75,6 +80,11 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--web-fetch", action="store_true", help="let the model open web pages")
     run.add_argument("--cache", type=Path, help="keep answers in this file so a rerun resumes")
     run.add_argument("--token-budget", type=int, help="stop after using this many tokens")
+    run.add_argument(
+        "--batch",
+        action="store_true",
+        help="use the provider's batch API: cheaper, but answers take minutes to hours",
+    )
     run.add_argument("--concurrency", type=int, default=8, help="calls at once (default: 8)")
     run.add_argument(
         "--skip-failed",
@@ -108,6 +118,7 @@ def _run(args: argparse.Namespace) -> int:
         concurrency=args.concurrency,
         cache=args.cache,
         token_budget=args.token_budget,
+        batch=args.batch,
         progress=not args.quiet,
     )
     result = flow.map_column(

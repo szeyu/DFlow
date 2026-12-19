@@ -2,7 +2,8 @@
 
 A cell can hold a web address, a path to a file, a data URI or the file's bytes. Files are
 checked when the jobs are built, so a missing one is reported before any model call, and read
-only when their row is sent, so a large frame of photos is never all in memory at once.
+only when their row is sent, so a large frame of photos is never all in memory at once
+(except with batch on, where every row is sent together).
 """
 
 import hashlib
