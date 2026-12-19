@@ -9,7 +9,7 @@ from typing import Any
 from pydantic_ai import UserContent
 
 from dflow._frames import adapt
-from dflow._prompts import build_jobs
+from dflow._prompts import build_jobs, merge_text
 from dflow._rows import Failed, RowJob
 
 
@@ -68,7 +68,7 @@ class Shown:
         for example, answer in self._pairs:
             content += ["Input: ", *_parts(example), f"\nAnswer: {answer}\n\n"]
         content += ["Now answer this one.\n\n", *_parts(job)]
-        return _merge_text(content)
+        return merge_text(content)
 
 
 _HEADING = "Examples of correct answers:\n\n"
@@ -76,16 +76,6 @@ _HEADING = "Examples of correct answers:\n\n"
 
 def _parts(job: RowJob) -> Sequence[UserContent]:
     return [job.prompt] if isinstance(job.prompt, str) else job.prompt()
-
-
-def _merge_text(content: list[UserContent]) -> list[UserContent]:
-    merged: list[UserContent] = []
-    for part in content:
-        if isinstance(part, str) and merged and isinstance(merged[-1], str):
-            merged[-1] += part
-        else:
-            merged.append(part)
-    return merged
 
 
 def _answer(row: int, answers: str | dict[str, str], cells: Mapping[str, Sequence[Any]]) -> str:

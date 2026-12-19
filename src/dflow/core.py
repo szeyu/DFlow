@@ -91,17 +91,18 @@ def _on_its_own_thread(call: Coroutine[Any, Any, R]) -> R:
         target=contextvars.copy_context().run, args=(work,), name="dflow", daemon=True
     )
     thread.start()
-    waiting = asyncio.current_task()
-    cancelled_before = waiting.cancelling() if waiting is not None else 0
+    # Ctrl-C under asyncio.run cancels the main task, which need not be the task calling here.
+    cancelled_before = {task: task.cancelling() for task in asyncio.all_tasks()}
     try:
         while True:
             try:
                 return outcome.result(timeout=0.1)
             except concurrent.futures.TimeoutError:
-                # Under asyncio.run, Ctrl-C does not raise here: it marks the waiting task as
-                # cancelled, and this thread would never hear of it while it blocks the loop.
-                # A cancellation from before this call, such as an expired timeout, is not one.
-                if waiting is not None and waiting.cancelling() > cancelled_before:
+                # Under asyncio.run, Ctrl-C does not raise here: it cancels the main task, and
+                # this thread would never hear of it while it holds up the loop. With the loop
+                # held up, nothing but that signal handler can cancel a task, so any new
+                # cancellation is the interrupt. One from before this call is not.
+                if any(task.cancelling() > was for task, was in cancelled_before.items()):
                     raise KeyboardInterrupt from None
     except KeyboardInterrupt:
         started.wait()
@@ -415,6 +416,7 @@ class DFlow:
             score, usage = await self._score(asked, answer_column, options)
             name = given if isinstance(given, str) else model.model_id
             results.append(ModelResult(name, score, usage))
+        self.last_run = sum((result.usage for result in results), Usage())
         return Comparison(results)
 
     map_column = _blocking(amap_column)

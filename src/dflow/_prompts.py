@@ -25,8 +25,11 @@ _LITERAL_CHARS = frozenset("\"'{},\n")
 
 
 # Python's format mini-language: [[fill]align][sign][z][#][0][width][grouping][.precision][type].
-# A known column followed by one of these is a placeholder even when it holds a comma or a space.
-_FORMAT_SPEC = re.compile(r"(.?[<>=^])?[+\- ]?z?#?0?\d*[_,]?(\.\d+)?[a-zA-Z%]?")
+# A known column followed by one of these is a placeholder even when it holds a comma or a
+# fill space. A space as the sign is left out on purpose: `{column: 5}` is far more often prose.
+_FORMAT_SPEC = re.compile(r"(.?[<>=^])?[+\-]?z?#?0?\d*[_,]?(\.\d+)?[a-zA-Z%]?")
+# A date format such as "%d %b %Y" is one too.
+_DATE_SPEC = re.compile(r"%[a-zA-Z]")
 
 
 @dataclass(frozen=True)
@@ -63,7 +66,7 @@ def _job(row: int, parts: list[_Part], values: dict[str, list[object]]) -> RowJo
         return RowJob(index=row, prompt=text, key=text)
     return RowJob(
         index=row,
-        prompt=lambda: [p if isinstance(p, str) else p.load() for p in _merge_text(pieces)],
+        prompt=lambda: [p if isinstance(p, str) else p.load() for p in merge_text(pieces)],
         key="".join(p if isinstance(p, str) else p.tag for p in pieces),
     )
 
@@ -98,7 +101,7 @@ def _parse(text: str, known: frozenset[str]) -> list[_Part]:
             body = inner[1:-1] if _is_one_group(inner) else inner
             parts.extend(["{", *_parse(body, known), "}"])
         i = end + 1
-    return _merge_text(parts)
+    return merge_text(parts)
 
 
 def _as_field(inner: str, known: frozenset[str]) -> _Field | None:
@@ -106,7 +109,11 @@ def _as_field(inner: str, known: frozenset[str]) -> _Field | None:
     if inner in known:
         return _Field(inner, "")
     name, colon, spec = inner.partition(":")
-    if name in known and spec and (spec in FILE_KINDS or _FORMAT_SPEC.fullmatch(spec)):
+    if (
+        name in known
+        and spec
+        and (spec in FILE_KINDS or _FORMAT_SPEC.fullmatch(spec) or _DATE_SPEC.search(spec))
+    ):
         return _Field(name, spec)
     if not inner.strip() or _LITERAL_CHARS & set(inner):
         return None
@@ -139,7 +146,7 @@ def _is_one_group(inner: str) -> bool:
     return inner.startswith("{") and _matching_brace(inner, 0) == len(inner) - 1
 
 
-def _merge_text(parts: list[str | T]) -> list[str | T]:
+def merge_text(parts: list[str | T]) -> list[str | T]:
     """Join neighbouring pieces of text and drop empty ones."""
     merged: list[str | T] = []
     for part in parts:
