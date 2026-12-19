@@ -1,6 +1,7 @@
-"""One tiny real model call. Skipped unless a provider key is set (in the environment or .env).
+"""One tiny real model call. Runs only when DFLOW_LIVE=1 (set by `just smoke`) and a provider key
+is set in the environment or .env, so the ordinary test run never spends money.
 
-Pick the model with DFLOW_LIVE_MODEL, e.g. DFLOW_LIVE_MODEL=anthropic:claude-haiku-4-5.
+Pick the model with DFLOW_LIVE_MODEL, e.g. DFLOW_LIVE_MODEL=anthropic:claude-haiku-5-5.
 The provider's SDK must be installed: `uv run --extra openai pytest tests/test_live.py`.
 """
 
@@ -19,13 +20,15 @@ load_dotenv()
 # (model, env vars that hold its key, module its SDK provides)
 CANDIDATES = [
     ("openai:gpt-6-luna", ["OPENAI_API_KEY"], "openai"),
-    ("anthropic:claude-haiku-4-5", ["ANTHROPIC_API_KEY"], "anthropic"),
+    ("anthropic:claude-haiku-5-5", ["ANTHROPIC_API_KEY"], "anthropic"),
     ("google:gemini-3.5-flash-lite", ["GOOGLE_API_KEY", "GEMINI_API_KEY"], "google.genai"),
-    ("openrouter:openai/gpt-5.2", ["OPENROUTER_API_KEY"], "openai"),
+    ("openrouter:openai/gpt-6-luna", ["OPENROUTER_API_KEY"], "openai"),
 ]
 
 
 def _pick_model() -> str:
+    if os.environ.get("DFLOW_LIVE") != "1":
+        pytest.skip("live test is opt-in; run `just smoke`")
     if chosen := os.environ.get("DFLOW_LIVE_MODEL"):
         return chosen
     for model, env_vars, _sdk in CANDIDATES:

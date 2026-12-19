@@ -7,6 +7,7 @@ from typing import Literal
 import pandas as pd
 import pytest
 from pydantic import BaseModel
+from pydantic_ai.exceptions import UserError
 from pydantic_ai.messages import (
     ModelMessage,
     ModelResponse,
@@ -232,13 +233,13 @@ def block_sdk(monkeypatch: pytest.MonkeyPatch, sdk: str, provider_modules: list[
     ("model", "sdk", "provider_modules", "extra"),
     [
         (
-            "anthropic:claude-haiku-4-5",
+            "anthropic:claude-haiku-5-5",
             "anthropic",
             ["pydantic_ai.providers.anthropic", "pydantic_ai.models.anthropic"],
             "anthropic",
         ),
         (
-            "openrouter:openai/gpt-5.2",
+            "openrouter:openai/gpt-6-luna",
             "openai",
             ["pydantic_ai.providers.openrouter", "pydantic_ai.providers.openai"],
             "openrouter",
@@ -325,3 +326,78 @@ def test_raised_error_keeps_its_own_cause() -> None:
         DFlow(model=FunctionModel(respond)).map_column(df, prompt="{review}", output_column="x")
 
     assert isinstance(caught.value.__cause__, ConnectionError)
+
+
+def test_setup_error_is_raised_even_when_failed_rows_are_left_empty() -> None:
+    def answer(prompt: str) -> str:
+        raise UserError("this model cannot do what was asked")
+
+    df = pd.DataFrame({"review": ["a", "b", "c"]})
+
+    with pytest.raises(UserError, match="cannot do what was asked"):
+        DFlow(model=text_model(answer)).map_column(
+            df, prompt="{review}", output_column="x", on_error="null"
+        )
+
+
+def test_decision_model_question_error_points_to_system_prompt() -> None:
+    def answer(prompt: str) -> str:
+        raise UserError(
+            "Output field 'response' asks the model nothing. A `system_prompt` will not do: "
+            "a decision model is told what was said, not what to ask."
+        )
+
+    df = pd.DataFrame({"review": ["a"]})
+
+    with pytest.raises(UserError) as caught:
+        DFlow(model=text_model(answer)).map_column(
+            df, prompt="{review}", output_column="x", output_type=str
+        )
+
+    assert any("system_prompt=" in note for note in caught.value.__notes__)
+
+
+def peak_in_flight(flow: DFlow, rows: int, **call: int) -> int:
+    in_flight = 0
+    peak = 0
+
+    async def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        nonlocal in_flight, peak
+        in_flight += 1
+        peak = max(peak, in_flight)
+        await asyncio.sleep(0.01)
+        in_flight -= 1
+        return ModelResponse(parts=[TextPart("ok")])
+
+    df = pd.DataFrame({"n": range(rows)})
+    flow.map_column(df, prompt="{n}", output_column="x", model=FunctionModel(respond), **call)
+    return peak
+
+
+def test_per_call_concurrency_overrides_the_default() -> None:
+    flow = DFlow(model="test", concurrency=8)
+
+    assert peak_in_flight(flow, rows=10, concurrency=2) == 2
+    assert peak_in_flight(flow, rows=10) == 8
+
+
+def test_per_call_concurrency_must_be_positive() -> None:
+    df = pd.DataFrame({"review": ["a"]})
+
+    with pytest.raises(ValueError, match="concurrency"):
+        DFlow(model="test").map_column(df, prompt="{review}", output_column="x", concurrency=0)
+
+
+def test_empty_cells_render_as_empty_text_not_nan() -> None:
+    seen: list[str] = []
+
+    def answer(prompt: str) -> str:
+        seen.append(prompt)
+        return "ok"
+
+    df = pd.DataFrame({"note": ["late", None], "price": [1.5, float("nan")]})
+    DFlow(model=text_model(answer)).map_column(
+        df, prompt="note=[{note}] price=[{price}]", output_column="x"
+    )
+
+    assert sorted(seen) == ["note=[] price=[]", "note=[late] price=[1.5]"]

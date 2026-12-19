@@ -51,7 +51,8 @@ out = flow.map_column(
 - It returns a new DataFrame. The input is not modified; index and row order are kept.
   Always assign the result: `df = flow.map_column(df, ...)`.
 - `system_prompt="..."` sets the instructions for every row.
-- `model=` on a call overrides the instance default for that call.
+- `model=` on a call overrides the instance default for that call; so does `concurrency=`.
+- An empty cell is put into the prompt as empty text.
 
 ## Typed output
 
@@ -116,6 +117,86 @@ Calling `map_column` inside a running loop raises `RuntimeError` pointing to `am
   giving the row position; remaining calls are cancelled and no DataFrame is returned.
 - `on_error="null"`: failed rows are left empty (missing value) and a `RuntimeWarning` reports
   how many rows failed. Use this for large runs where a few failures are acceptable.
+- A setup mistake is raised with either setting, because it would fail every row: an output type
+  the model does not support, a rejected API key, an unknown model name.
+- There is no retry or backoff on rate limits. Lower `concurrency` instead.
+
+## Decision models (TypeSafe Jev)
+
+`typesafe:jev-latest` is a decision model: it answers typed questions about a text and writes no
+text. Use it for label, yes/no, probability and multi-label columns; use a general model for
+summaries, translations or any free text.
+
+| `output_type` | Answer |
+|---|---|
+| `Literal[...]` or `Enum` of 2+ options (255 at most) | one option |
+| `bool` | yes or no |
+| `float` with `ge=0, le=1` | probability of yes |
+| `list[Literal[...]]` | every option that applies |
+| pydantic model of the above | one column per field |
+| `str`, `int`, a model with a text field | not supported, raised before sending |
+
+Rules for writing the call:
+
+- `prompt` holds only the text to judge, usually just `{column}`.
+- The question goes in `system_prompt`, or in `Field(description=...)` of each field for
+  `map_columns`. The model's docstring states the overall goal.
+- A `bool` column must have its question in `system_prompt`. With the question only in `prompt`
+  the call raises "asks the model nothing".
+- A `Literal` column works with or without a question, because its options say what is asked.
+
+One label column:
+
+```python
+jev = DFlow(model="typesafe:jev-latest")
+
+out = jev.map_column(
+    df,
+    prompt="{review}",
+    output_column="sentiment",
+    output_type=Literal["positive", "negative", "neutral"],
+)
+```
+
+One yes/no column:
+
+```python
+out = jev.map_column(
+    df,
+    prompt="{review}",
+    output_column="complaint",
+    output_type=bool,
+    system_prompt="Is the customer complaining?",
+)
+```
+
+Several columns from one call, including a probability and a multi-label list:
+
+```python
+Topic = Literal["food", "delivery", "support", "furniture"]
+
+
+class Judged(BaseModel):
+    """Judge a customer review."""
+
+    complaint: bool = Field(description="Is the customer complaining?")
+    sentiment: Literal["positive", "negative", "neutral"] = Field(description="Overall sentiment")
+    anger: float = Field(ge=0, le=1, description="Is the customer angry?")
+    topics: list[Topic] = Field(description="Which topics does the review mention?")
+
+
+out = jev.map_columns(df, prompt="{review}", output_type=Judged)
+```
+
+A decision model for labels, then a general model for text, in one chain:
+
+```python
+out = df.pipe(jev.map_columns, prompt="{review}", output_type=Judged).pipe(
+    flow.map_column,
+    prompt="Write a one-sentence reply to this {sentiment} review: {review}",
+    output_column="reply",
+)
+```
 
 ## Offline tests
 
@@ -144,11 +225,12 @@ out = DFlow(model=FunctionModel(respond)).map_column(df, prompt="{review}", outp
 - Unescaped braces in a prompt that contains JSON: double them.
 - Calling sync methods in a notebook: use `await flow.amap_column(...)`.
 - `map_columns` with a non-pydantic `output_type`: raises `TypeError`; use `map_column`.
-- `typesafe:` models (TypeSafe's Jev) answer typed questions and cannot write free text: give
-  them a `Literal` or pydantic `output_type`. With the default `str` the call fails with
-  `ModelFeatureUnsupportedError`.
+- Asking a `typesafe:` model for free text (the default `str`, or a model with a `str` field):
+  it raises before sending. See "Decision models".
+- Putting a yes/no question in `prompt` for a `typesafe:` model: put it in `system_prompt`.
 
 ## Examples
 
-Runnable scripts in `examples/`: `basic_sentiment.py`, `typed_labels.py`, `multi_column.py`.
+Runnable scripts in `examples/`: `basic_sentiment.py`, `typed_labels.py`, `multi_column.py`,
+`decision_model.py`.
 Set `DFLOW_MODEL=test` to run them offline.

@@ -10,7 +10,7 @@ from pydantic_ai.models import Model
 from dflow._models import resolve_model
 from dflow._outputs import attach_column, attach_fields
 from dflow._prompts import build_jobs, placeholders
-from dflow._runner import ErrorPolicy, MapSpec, RowResult, run_jobs
+from dflow._runner import ErrorPolicy, Failed, MapSpec, RowResult, run_jobs
 
 
 class DFlow:
@@ -19,7 +19,7 @@ class DFlow:
     Args:
         model: A Pydantic AI model string such as ``"openai:gpt-6-luna"``, or a Pydantic AI
             ``Model`` object. API keys are read from the provider's usual environment variable.
-        concurrency: Maximum number of model calls in flight at once.
+        concurrency: Maximum number of model calls in flight at once. Each call can override it.
         api_keys: Optional keys by model-string prefix, e.g. ``{"anthropic": "sk-..."}``, used
             instead of the environment variable for that provider.
     """
@@ -31,8 +31,7 @@ class DFlow:
         concurrency: int = 8,
         api_keys: Mapping[str, str] | None = None,
     ) -> None:
-        if concurrency < 1:
-            raise ValueError("concurrency must be at least 1")
+        _check_concurrency(concurrency)
         self.model = model
         self.concurrency = concurrency
         self.api_keys = dict(api_keys or {})
@@ -47,13 +46,16 @@ class DFlow:
         system_prompt: str | None = None,
         on_error: ErrorPolicy = "raise",
         model: Model | str | None = None,
+        concurrency: int | None = None,
     ) -> pd.DataFrame:
         """Return a copy of ``df`` with ``output_column`` filled by one model call per row.
 
         ``prompt`` is a ``str.format`` template whose ``{placeholders}`` name columns of ``df``.
         ``output_type`` is anything Pydantic AI accepts as an output type (``str``,
-        ``Literal[...]``, ``int``, a pydantic model, ...). Use ``amap_column`` inside a running
-        event loop such as a Jupyter notebook.
+        ``Literal[...]``, ``int``, a pydantic model, ...). ``on_error="null"`` leaves a failed
+        row's cell empty; a mistake in the setup (unsupported output type, rejected key, unknown
+        model) is raised either way. Use ``amap_column`` inside a running event loop such as a
+        Jupyter notebook.
         """
         _refuse_running_loop("amap_column")
         return asyncio.run(
@@ -65,6 +67,7 @@ class DFlow:
                 system_prompt=system_prompt,
                 on_error=on_error,
                 model=model,
+                concurrency=concurrency,
             )
         )
 
@@ -77,6 +80,7 @@ class DFlow:
         system_prompt: str | None = None,
         on_error: ErrorPolicy = "raise",
         model: Model | str | None = None,
+        concurrency: int | None = None,
         prefix: str = "",
     ) -> pd.DataFrame:
         """Return a copy of ``df`` with one new column per field of the pydantic ``output_type``.
@@ -92,6 +96,7 @@ class DFlow:
                 system_prompt=system_prompt,
                 on_error=on_error,
                 model=model,
+                concurrency=concurrency,
                 prefix=prefix,
             )
         )
@@ -106,11 +111,11 @@ class DFlow:
         system_prompt: str | None = None,
         on_error: ErrorPolicy = "raise",
         model: Model | str | None = None,
+        concurrency: int | None = None,
     ) -> pd.DataFrame:
         """Async version of ``map_column``, for notebooks and other running event loops."""
-        results = await self._run(df, prompt, output_type, system_prompt, on_error, model)
-        _warn_failures(results)
-        return attach_column(df, output_column, results)
+        spec = self._spec(prompt, output_type, system_prompt, on_error, model, concurrency)
+        return attach_column(df, output_column, await _run(df, spec))
 
     async def amap_columns(
         self,
@@ -121,6 +126,7 @@ class DFlow:
         system_prompt: str | None = None,
         on_error: ErrorPolicy = "raise",
         model: Model | str | None = None,
+        concurrency: int | None = None,
         prefix: str = "",
     ) -> pd.DataFrame:
         """Async version of ``map_columns``, for notebooks and other running event loops."""
@@ -129,31 +135,43 @@ class DFlow:
                 "map_columns needs output_type to be a pydantic BaseModel subclass; "
                 "use map_column for a single value."
             )
-        results = await self._run(df, prompt, output_type, system_prompt, on_error, model)
-        _warn_failures(results)
-        return attach_fields(df, output_type, results, prefix)
+        spec = self._spec(prompt, output_type, system_prompt, on_error, model, concurrency)
+        return attach_fields(df, output_type, await _run(df, spec), prefix)
 
-    async def _run(
+    def _spec(
         self,
-        df: pd.DataFrame,
         prompt: str,
         output_type: Any,
         system_prompt: str | None,
         on_error: ErrorPolicy,
         model: Model | str | None,
-    ) -> list[RowResult]:
+        concurrency: int | None,
+    ) -> MapSpec:
+        """Check one call's settings and fill in this instance's defaults."""
         if on_error not in get_args(ErrorPolicy):
             raise ValueError(f"on_error must be 'raise' or 'null', got {on_error!r}")
-        names = placeholders(prompt, df.columns)
-        spec = MapSpec(
+        if concurrency is not None:
+            _check_concurrency(concurrency)
+        return MapSpec(
+            prompt=prompt,
             model=resolve_model(model if model is not None else self.model, self.api_keys),
             system_prompt=system_prompt,
             output_type=output_type,
-            concurrency=self.concurrency,
+            concurrency=concurrency if concurrency is not None else self.concurrency,
             on_error=on_error,
         )
-        jobs = build_jobs(df, prompt, names)
-        return await run_jobs(spec, jobs)
+
+
+async def _run(df: pd.DataFrame, spec: MapSpec) -> list[RowResult]:
+    names = placeholders(spec.prompt, df.columns)
+    results = await run_jobs(spec, build_jobs(df, spec.prompt, names))
+    _warn_failures(results)
+    return results
+
+
+def _check_concurrency(concurrency: int) -> None:
+    if concurrency < 1:
+        raise ValueError("concurrency must be at least 1")
 
 
 def _refuse_running_loop(async_name: str) -> None:
@@ -168,12 +186,12 @@ def _refuse_running_loop(async_name: str) -> None:
 
 
 def _warn_failures(results: list[RowResult]) -> None:
-    failed = [r for r in results if r.error is not None]
+    failed = [r for r in results if isinstance(r, Failed)]
     if failed:
         first = failed[0]
         warnings.warn(
             f"{len(failed)} of {len(results)} rows failed and were left empty; "
             f"first failure at row {first.index}: {first.error!r}",
             RuntimeWarning,
-            stacklevel=3,
+            stacklevel=4,
         )

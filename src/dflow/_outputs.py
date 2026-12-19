@@ -1,12 +1,16 @@
+from collections.abc import Callable
+from operator import attrgetter
+from typing import Any
+
 import pandas as pd
 from pydantic import BaseModel
 
-from dflow._runner import RowResult
+from dflow._runner import Answered, Failed, RowResult
 
 
 def attach_column(df: pd.DataFrame, column: str, results: list[RowResult]) -> pd.DataFrame:
     out = df.copy()
-    out[column] = pd.Series(_values_by_position(results, len(df)), index=df.index)
+    out[column] = pd.Series(_cells(results, len(df), lambda value: value), index=df.index)
     return out
 
 
@@ -14,15 +18,19 @@ def attach_fields(
     df: pd.DataFrame, model: type[BaseModel], results: list[RowResult], prefix: str
 ) -> pd.DataFrame:
     out = df.copy()
-    values = _values_by_position(results, len(df))
     for field in model.model_fields:
-        column = [getattr(v, field) if v is not None else None for v in values]
-        out[prefix + field] = pd.Series(column, index=df.index)
+        cells = _cells(results, len(df), attrgetter(field))
+        out[prefix + field] = pd.Series(cells, index=df.index)
     return out
 
 
-def _values_by_position(results: list[RowResult], length: int) -> list[object]:
-    values: list[object] = [None] * length
+def _cells(results: list[RowResult], length: int, read: Callable[[Any], Any]) -> list[Any]:
+    """One cell per row position: the answer read with `read`, or None where the row failed."""
+    cells: list[Any] = [None] * length
     for result in results:
-        values[result.index] = result.value
-    return values
+        match result:
+            case Answered(index=position, value=value):
+                cells[position] = read(value)
+            case Failed():
+                pass
+    return cells

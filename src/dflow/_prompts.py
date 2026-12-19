@@ -35,5 +35,14 @@ def placeholders(template: str, columns: pd.Index) -> list[str]:
 
 def build_jobs(df: pd.DataFrame, template: str, names: list[str]) -> list[RowJob]:
     by_name = {str(c): c for c in df.columns}
-    rows = df[[by_name[n] for n in names]].set_axis(names, axis=1).to_dict("records")
-    return [RowJob(index=i, prompt=template.format_map(row)) for i, row in enumerate(rows)]
+    columns = {n: [_blank_if_missing(v) for v in df[by_name[n]].tolist()] for n in names}
+    return [
+        RowJob(index=i, prompt=template.format_map({n: columns[n][i] for n in names}))
+        for i in range(len(df))
+    ]
+
+
+def _blank_if_missing(value: object) -> object:
+    """An empty cell goes into the prompt as empty text, not as the word 'nan' or 'None'."""
+    missing = value is None or value is pd.NA or value is pd.NaT
+    return "" if missing or (isinstance(value, float) and value != value) else value

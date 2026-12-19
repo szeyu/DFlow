@@ -70,7 +70,7 @@ assert out["x"].tolist() == ["OK", "FINE"], out
 
 if extra == "":
     try:
-        DFlow(model="anthropic:claude-haiku-4-5").map_column(
+        DFlow(model="anthropic:claude-haiku-5-5").map_column(
             pd.DataFrame({"review": ["a"]}), prompt="{review}", output_column="x"
         )
     except ImportError as exc:
@@ -85,9 +85,9 @@ import os
 
 MODELS = {
     "openai": ["openai:gpt-6-luna", "ollama:llama3.2"],
-    "anthropic": ["anthropic:claude-haiku-4-5"],
+    "anthropic": ["anthropic:claude-haiku-5-5"],
     "google": ["google:gemini-3.5-flash-lite"],
-    "openrouter": ["openrouter:openai/gpt-5.2"],
+    "openrouter": ["openrouter:openai/gpt-6-luna"],
     "typesafe": ["typesafe:jev-latest"],
 }
 MODELS["all"] = [m for models in MODELS.values() for m in models]

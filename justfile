@@ -7,7 +7,7 @@ default:
 setup:
     uv sync
 
-# Offline test suite; the live test skips itself without an API key
+# Offline test suite; the live test only runs under `just smoke`
 test *args:
     uv run pytest {{args}}
 
@@ -24,10 +24,11 @@ example model="openai:gpt-6-luna":
     DFLOW_MODEL={{model}} uv run --all-extras skills/dflow/examples/basic_sentiment.py
     DFLOW_MODEL={{model}} uv run --all-extras skills/dflow/examples/typed_labels.py
     DFLOW_MODEL={{model}} uv run --all-extras skills/dflow/examples/multi_column.py
+    DFLOW_MODEL={{model}} uv run --all-extras skills/dflow/examples/decision_model.py
 
 # One small real model call. Needs a key in the environment or .env; DFLOW_LIVE_MODEL picks the model.
 smoke:
-    uv run --all-extras pytest tests/test_live.py -rs -v
+    DFLOW_LIVE=1 uv run --all-extras pytest tests/test_live.py -rs -v
 
 # Build the wheel and install it per extra into throwaway environments
 check-install *args:
