@@ -28,7 +28,8 @@ I live in Malaysia.,3,neutral
 - Files can be `.csv`, `.tsv`, `.jsonl`, `.json` or `.parquet`, for reading and for writing.
 - `--labels` picks from a list. `--type int`, `float` or `bool` gives a number or a yes/no.
   With neither you get text.
-- `--cache answers.jsonl` keeps answers so a rerun resumes, `--token-budget` caps spending,
+- `--cache answers.jsonl` keeps answers so a rerun resumes, `--token-budget` caps spending (use it
+  with `--cache` or `--skip-failed`, or reaching the cap writes nothing),
   `--web-search` and `--web-fetch` let the model use the web, and `--skip-failed` leaves a
   failed row empty where the default stops at the first failure.
 - `--preview` prints the first three prompts and calls no model. `--estimate` runs five rows

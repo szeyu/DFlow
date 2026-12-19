@@ -34,6 +34,17 @@ jobs:
       - uses: extractions/setup-just@v4
       - run: just lint
 
+  typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+      - uses: extractions/setup-just@v4
+      - run: just setup
+      - run: just typecheck
+
   check-install:
     runs-on: ubuntu-latest
     steps:

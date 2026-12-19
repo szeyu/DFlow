@@ -158,6 +158,11 @@ async def run(
     gate = asyncio.Semaphore(max(len(planned), 1) if batching else spec.limits.concurrency)
     retries = 0 if batching else spec.limits.max_retries
     cache = open_cache(spec)
+    if cache is not None and any(
+        isinstance(row, Planned) and row.repeats is None and cache.lookup(row.cache_key) is MISS
+        for row in planned
+    ):
+        cache.require_writable()
     progress = open_progress(len(planned), spec.limits.progress)
     stopped_by: Exception | None = None
 

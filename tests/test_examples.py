@@ -1,9 +1,10 @@
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import pandas as pd
 import pytest
 from pydantic import BaseModel
+from pydantic_ai import BinaryContent
 from pydantic_ai.messages import (
     ModelMessage,
     ModelResponse,
@@ -120,7 +121,7 @@ def test_examples_with_a_picture_travel_in_front_of_each_rows_own_picture() -> N
 
     def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         part = next(p for p in messages[0].parts if isinstance(p, UserPromptPart))
-        sent.append([p if isinstance(p, str) else bytes(p.data) for p in part.content])
+        sent.append([bytes(p.data) if isinstance(p, BinaryContent) else p for p in part.content])
         assert not info.instructions
         return ModelResponse(parts=[TextPart("blue")])
 
@@ -148,7 +149,7 @@ def test_examples_with_a_picture_travel_in_front_of_each_rows_own_picture() -> N
 def test_picture_examples_are_part_of_what_an_answer_is_cached_under(tmp_path: Path) -> None:
     model, seen = recording_model("blue")
     flow = DFlow(model=model, cache=tmp_path / "answers.jsonl")
-    ask = {"prompt": "{photo:image} What colour?", "output_column": "colour"}
+    ask: dict[str, Any] = {"prompt": "{photo:image} What colour?", "output_column": "colour"}
     photos = pd.DataFrame({"photo": [PNG + b"blue"]})
     one = pd.DataFrame({"photo": [PNG + b"red"], "colour": ["red"]})
 
@@ -177,7 +178,7 @@ def test_an_example_whose_file_is_missing_is_refused_before_any_call() -> None:
 def test_changing_the_examples_asks_again_instead_of_using_the_cache(tmp_path: Path) -> None:
     model, seen = recording_model()
     flow = DFlow(model=model, cache=tmp_path / "answers.jsonl")
-    ask = {"prompt": "{review}", "output_column": "sentiment"}
+    ask: dict[str, Any] = {"prompt": "{review}", "output_column": "sentiment"}
 
     flow.map_column(DF, examples=LABELLED.head(1), **ask)
     flow.map_column(DF, examples=LABELLED.head(1), **ask)

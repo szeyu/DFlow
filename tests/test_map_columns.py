@@ -50,4 +50,8 @@ def test_output_type_must_be_a_pydantic_model() -> None:
     df = pd.DataFrame({"review": ["lamp,4"]})
 
     with pytest.raises(TypeError, match="BaseModel"):
-        DFlow(model=extracting_model()).map_columns(df, prompt="{review}", output_type=str)
+        DFlow(model=extracting_model()).map_columns(
+            df,
+            prompt="{review}",
+            output_type=str,  # type: ignore[arg-type]
+        )

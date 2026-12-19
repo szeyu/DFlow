@@ -9,6 +9,7 @@ from typing import Any, Literal, NoReturn
 
 import pandas as pd
 
+from dflow._runner import TokenBudgetExceeded
 from dflow.core import DFlow
 
 _TYPES: dict[str, type] = {"text": str, "int": int, "float": float, "bool": bool}
@@ -40,6 +41,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             else "Run again with --cache FILE to keep the rows that finish."
         )
         _fail(f"interrupted. {kept}", code=130)
+    except TokenBudgetExceeded as exc:
+        kept = (
+            f"The rows that finished are in {args.cache}."
+            if args.cache
+            else "Nothing was written. Add --cache FILE to keep answered rows for the next run, "
+            "or --skip-failed to write the rows that finished."
+        )
+        _fail(f"{exc}. {kept}")
     except Exception as exc:
         notes = "".join(f"\n  {note}" for note in getattr(exc, "__notes__", []))
         _fail(f"{type(exc).__name__}: {exc}{notes}")
@@ -122,13 +131,7 @@ def _run(args: argparse.Namespace) -> int:
     if args.out is None and not args.estimate:
         _fail("no output file given. Pass --out FILE.")
     if args.out is not None and not args.estimate:
-        # Found out now, not after every row has been answered and paid for.
-        try:
-            args.out.parent.mkdir(parents=True, exist_ok=True)
-        except OSError as exc:
-            _fail(f"cannot write {args.out}: {exc}")
-        if not os.access(args.out.parent, os.W_OK):
-            _fail(f"cannot write {args.out}: the folder is not writable.")
+        _require_writable(args.out)
     write = _handler(_WRITERS, args.out) if args.out is not None else None
 
     flow = DFlow(
@@ -180,6 +183,18 @@ def _handler(handlers: dict[str, Any], path: Path) -> Any:
         return handlers[path.suffix.lower()]
     except KeyError:
         _fail(f"cannot tell the file type of {path}. Use one of: {', '.join(handlers)}.")
+
+
+def _require_writable(out: Path) -> None:
+    """Stop now if the output cannot be written, not after every row has been paid for."""
+    existed = out.exists()
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.open("a").close()
+    except OSError as exc:
+        _fail(f"cannot write {out}: {exc}")
+    if not existed:
+        out.unlink()
 
 
 def _fail(message: str, code: int = 1) -> NoReturn:

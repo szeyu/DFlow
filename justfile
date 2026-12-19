@@ -19,6 +19,10 @@ fmt:
     uv run ruff check --fix .
     uv run ruff format .
 
+# Type-check the library, tests, examples and scripts (needs `just setup` first)
+typecheck:
+    uvx pyright@1.1.414 --pythonpath .venv/bin/python src tests skills scripts
+
 # Run the skill examples. `just example test` runs them offline with Pydantic AI's TestModel.
 example model="openai:gpt-6-luna":
     DFLOW_MODEL={{model}} uv run --all-extras skills/dflow/examples/basic_sentiment.py

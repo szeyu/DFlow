@@ -1,5 +1,6 @@
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart
@@ -13,7 +14,7 @@ def priced_model(cost: str | None) -> FunctionModel:
     """Every call uses 12 tokens and, when `cost` is given, reports that price in dollars."""
 
     def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-        price = {} if cost is None else {"cost": Decimal(cost)}
+        price: dict[str, Any] = {} if cost is None else {"cost": Decimal(cost)}
         return ModelResponse(
             parts=[TextPart("ok")],
             usage=RequestUsage(input_tokens=10, output_tokens=2, **price),
