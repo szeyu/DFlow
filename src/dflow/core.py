@@ -1,4 +1,5 @@
 import asyncio
+import dataclasses
 import functools
 import os
 from collections.abc import Callable, Coroutine, Mapping
@@ -20,7 +21,7 @@ from dflow._runner import (
     check_token_budget,
     run_jobs,
 )
-from dflow._usage import Meter, Usage
+from dflow._usage import Estimate, Meter, Usage
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -28,15 +29,16 @@ if TYPE_CHECKING:
 
 FrameT = TypeVar("FrameT", "pd.DataFrame", "pl.DataFrame")
 P = ParamSpec("P")
+R = TypeVar("R")
 
 
 def _blocking(
-    method: Callable[Concatenate["DFlow", FrameT, P], Coroutine[Any, Any, FrameT]],
-) -> Callable[Concatenate["DFlow", FrameT, P], FrameT]:
+    method: Callable[Concatenate["DFlow", P], Coroutine[Any, Any, R]],
+) -> Callable[Concatenate["DFlow", P], R]:
     """The blocking form of an async method: same arguments, same documentation."""
 
     @functools.wraps(method)
-    def run(self: "DFlow", *args: Any, **kwargs: Any) -> Any:
+    def run(self: "DFlow", *args: P.args, **kwargs: P.kwargs) -> R:
         try:
             asyncio.get_running_loop()
         except RuntimeError:
@@ -47,7 +49,7 @@ def _blocking(
             f"`await flow.{method.__name__}(...)`."
         )
 
-    return run  # type: ignore[return-value]
+    return run
 
 
 class DFlow:
@@ -246,9 +248,59 @@ class DFlow:
         answers = column_cells("yes", await self._run(frame, prompt, spec))["yes"]
         return frame.keep([answer is True for answer in answers])
 
+    async def aestimate(
+        self,
+        df: Any,
+        *,
+        prompt: str,
+        output_type: Any = str,
+        system_prompt: str | None = None,
+        model: Model | str | None = None,
+        web_search: bool | int = False,
+        web_fetch: bool = False,
+        sample: int = 5,
+    ) -> Estimate:
+        """What running this prompt over all of ``df`` is expected to use.
+
+        It really runs ``sample`` rows, spread evenly over the frame, and scales their tokens
+        and cost up to the number of calls the full run would make. Rows that repeat are
+        counted once, as in a real run. The sample rows are paid for and count in ``usage``;
+        with a ``cache`` their answers are kept, so the full run does not pay for them again.
+
+        The result is as good as the sample is typical: a frame whose rows vary a lot in length
+        needs a larger ``sample``. ``estimate`` is the blocking form.
+        """
+        if sample < 1:
+            raise ValueError("sample must be at least 1")
+        frame = adapt(df)
+        jobs = [job for job in build_jobs(frame, prompt) if isinstance(job, RowJob)]
+        if not self.ask_repeats:
+            jobs = list({job.key: job for job in reversed(jobs)}.values())[::-1]
+        chosen = _spread(jobs, sample)
+        spec = dataclasses.replace(
+            self._spec(
+                output_type=output_type,
+                system_prompt=system_prompt,
+                on_error="raise",
+                model=model,
+                concurrency=None,
+                max_retries=None,
+                progress=False,
+                web_search=web_search,
+                web_fetch=web_fetch,
+            ),
+            # The sample is asked now, at the normal price, even on a flow that batches.
+            batch=False,
+        )
+        meter = self._meter.call()
+        if chosen:
+            await run_jobs(spec, chosen, meter)
+        return Estimate.scaled(meter.used, rows=frame.height, calls=len(jobs), sampled=len(chosen))
+
     map_column = _blocking(amap_column)
     map_columns = _blocking(amap_columns)
     filter = _blocking(afilter)
+    estimate = _blocking(aestimate)
 
     def preview(self, df: Any, *, prompt: str, n: int = 3) -> list[str]:
         """The prompts the first ``n`` rows would send, without calling a model.
@@ -301,3 +353,13 @@ class DFlow:
             return await run_jobs(spec, build_jobs(frame, prompt), meter)
         finally:
             self.last_run = meter.used
+
+
+def _spread(jobs: list[RowJob], count: int) -> list[RowJob]:
+    """Up to `count` jobs taken at even steps from first to last."""
+    if len(jobs) <= count:
+        return jobs
+    if count == 1:
+        return jobs[:1]
+    step = (len(jobs) - 1) / (count - 1)
+    return [jobs[round(position * step)] for position in range(count)]

@@ -4,6 +4,7 @@ Run: uv run --extra openai skills/dflow/examples/filter_then_reply.py
 
 Three steps that belong together on a real dataset:
   1. preview() shows what would be sent, with no model call, so a wrong prompt costs nothing.
+     estimate() then runs a few rows to predict the tokens and cost of the whole frame.
   2. filter() keeps the rows the model says yes to and adds no column.
   3. map_column() then writes a reply only for the rows that are left.
 
@@ -38,6 +39,9 @@ question = "Is this customer complaining? {review}"
 print("Would send:")
 for prompt in flow.preview(df, prompt=question, n=2):
     print("  ", prompt)
+
+# Five rows are really run to predict what the whole frame would use.
+print("Expect:", flow.estimate(df, prompt=question, output_type=bool))
 
 replies = df.pipe(flow.filter, prompt=question).pipe(
     flow.map_column,

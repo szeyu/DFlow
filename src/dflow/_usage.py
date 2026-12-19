@@ -110,3 +110,39 @@ class CallMeter:
     def tokens_spent(self) -> int:
         total = self._meter.total
         return total.input_tokens + total.output_tokens
+
+
+@dataclass(frozen=True)
+class Estimate:
+    """What a full run is expected to use, scaled up from a few rows that were really run."""
+
+    rows: int
+    """Rows in the DataFrame."""
+    calls: int
+    """Model calls the full run would make; fewer than `rows` when rows repeat."""
+    sampled: int
+    """Rows that were run to make the estimate."""
+    input_tokens: int
+    output_tokens: int
+    cost: Decimal | None = None
+    """Estimated cost in US dollars, or None when the model's price is not known."""
+
+    @classmethod
+    def scaled(cls, used: Usage, *, rows: int, calls: int, sampled: int) -> "Estimate":
+        factor = Decimal(calls) / Decimal(sampled) if sampled else Decimal(0)
+        return cls(
+            rows=rows,
+            calls=calls,
+            sampled=sampled,
+            input_tokens=round(used.input_tokens * factor),
+            output_tokens=round(used.output_tokens * factor),
+            cost=None if used.cost is None else used.cost * factor,
+        )
+
+    def __str__(self) -> str:
+        cost = "" if self.cost is None else f", about ${_dollars(self.cost)}"
+        return (
+            f"{self.rows:,} {'row' if self.rows == 1 else 'rows'}: about "
+            f"{self.input_tokens:,} input tokens, {self.output_tokens:,} output tokens{cost} "
+            f"(from {self.sampled:,} sample {'row' if self.sampled == 1 else 'rows'})"
+        )

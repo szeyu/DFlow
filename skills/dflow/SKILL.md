@@ -138,6 +138,8 @@ Calling `map_column` inside a running loop raises `RuntimeError` pointing to `am
   total for that `DFlow` object. Both are a `Usage` with `rows`, `from_cache`, `failed`,
   `input_tokens`, `output_tokens`, and `cost` (estimated US dollars, or None when the price is
   unknown); `print(flow.last_run)` gives a one-line summary.
+- `flow.estimate(df, prompt=...)` runs 5 sample rows and returns an `Estimate` of the tokens and
+  cost for the whole frame (`--estimate` on the command line).
 - `flow.preview(df, prompt=..., n=3)` returns the prompts the first rows would send, with no
   model call. Use it to check a template before a run (`--preview` on the command line).
 - `flow.filter(df, prompt="Is this a complaint? {review}")` returns only the rows the model

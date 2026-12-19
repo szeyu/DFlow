@@ -127,3 +127,17 @@ def test_an_unknown_file_type_is_reported(reviews: Path, tmp_path: Path, capsys)
         run("run", reviews, "--prompt", "{review}", "--out", tmp_path / "o.docx", "--model", "test")
 
     assert ".csv" in capsys.readouterr().err
+
+
+def test_estimate_prints_what_the_file_would_use_and_writes_nothing(
+    reviews: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "out.csv"
+
+    code = run(
+        "run", reviews, "--prompt", "{review}", "--out", out, "--model", "test", "--estimate"
+    )
+
+    assert code == 0
+    assert "2 rows: about" in capsys.readouterr().out
+    assert not out.exists()
