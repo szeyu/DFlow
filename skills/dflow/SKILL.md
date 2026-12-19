@@ -28,6 +28,10 @@ Keys come from the provider's environment variable: `OPENAI_API_KEY`, `ANTHROPIC
 `OLLAMA_BASE_URL`. To pass a key in code: `DFlow(model=..., api_keys={"openai": "sk-..."})`,
 keyed by the model-string prefix.
 
+To use another server (a gateway, a self-hosted model), set `OPENAI_BASE_URL`,
+`ANTHROPIC_BASE_URL` or `TYPESAFE_BASE_URL`, or pass a Pydantic AI model object:
+`DFlow(model=OpenAIChatModel("my-model", provider=OpenAIProvider(base_url="http://localhost:8000/v1", api_key="x")))`.
+
 ## The call
 
 ```python
@@ -49,6 +53,9 @@ out = flow.map_column(
   `prompt='Reply as {"label": "..."} for: {review}'`. To write a literal `{review}`, double the
   braces: `{{review}}`.
 - `{name:spec}` applies a format spec, e.g. `{price:.2f}`.
+- `{name:image}` sends that row's image at that point in the prompt. The cell can be a file
+  path, an `https://` URL or bytes. The model must accept images (decision models do not). A
+  missing file raises before any model call.
 - A placeholder that is not a column raises `ValueError` before any model call.
 - `df` is the only positional argument; everything else is keyword-only.
 - It returns a new DataFrame. The input is not modified; index and row order are kept.
@@ -247,5 +254,6 @@ out = DFlow(model=FunctionModel(respond)).map_column(df, prompt="{review}", outp
 ## Examples
 
 Runnable scripts in `examples/`: `basic_sentiment.py`, `typed_labels.py`, `multi_column.py`,
-`decision_model.py`, `polars_frame.py`, `resume_long_run.py`.
+`decision_model.py`, `polars_frame.py`, `resume_long_run.py`,
+`image_column.py`.
 Set `DFLOW_MODEL=test` to run them offline.

@@ -1,10 +1,11 @@
 import asyncio
 import random
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic_ai import Agent
+from pydantic_ai import Agent, UserContent
 from pydantic_ai.agent import AgentRunResult
 from pydantic_ai.exceptions import (
     ModelAPIError,
@@ -68,7 +69,10 @@ class MapSpec:
 class RowJob:
     index: int
     """Row position in the DataFrame, not its index label, so duplicate labels are safe."""
-    prompt: str
+    prompt: str | Callable[[], Sequence[UserContent]]
+    """The text to send, or a function that builds text and images when the row is sent."""
+    key: str
+    """Text that identifies this prompt, images included; what an answer is cached under."""
 
 
 @dataclass(frozen=True)
@@ -96,18 +100,19 @@ async def run_jobs(spec: MapSpec, jobs: list[RowJob]) -> list[RowResult]:
     progress = open_progress(len(jobs), spec.progress)
 
     async def run_one(job: RowJob) -> RowResult:
-        if cache is not None and (stored := cache.lookup(job.prompt)) is not MISS:
+        if cache is not None and (stored := cache.lookup(job.key)) is not MISS:
             return Answered(job.index, stored, from_cache=True)
         async with gate:
             try:
-                run = await _answer(agent, job.prompt, spec.max_retries)
+                prompt = job.prompt if isinstance(job.prompt, str) else job.prompt()
+                run = await _answer(agent, prompt, spec.max_retries)
             except Exception as exc:
                 if spec.on_error == "null" and not isinstance(exc, SETUP_ERRORS):
                     return Failed(job.index, exc)
                 _annotate(exc, job)
                 raise
         if cache is not None:
-            cache.store(job.prompt, run.output)
+            cache.store(job.key, run.output)
         return Answered(job.index, run.output, run.usage.input_tokens, run.usage.output_tokens)
 
     async def run_and_count(job: RowJob) -> RowResult:
@@ -143,7 +148,9 @@ def _open_cache(spec: MapSpec) -> AnswerCache | None:
     )
 
 
-async def _answer(agent: Agent[None, Any], prompt: str, max_retries: int) -> AgentRunResult[Any]:
+async def _answer(
+    agent: Agent[None, Any], prompt: str | Sequence[UserContent], max_retries: int
+) -> AgentRunResult[Any]:
     """One row's finished run, waiting and trying again while the provider is rate-limited or down.
 
     The caller holds its concurrency slot while this waits, so a rate-limited run slows down

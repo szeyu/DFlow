@@ -5,18 +5,22 @@ Braces in a template follow three rules:
 - `{name}` or `{name:spec}` where `name` is a column is replaced by that row's value.
 - `{word}` that looks like a column name but is not one is an error, so a typo is caught before
   any model call.
+- `{name:image}` sends that row's image (a path, a URL or bytes) at that point in the prompt.
 - Anything else in braces is literal text, so JSON can be written as it is. Doubling the braces
   (`{{...}}`) also means literal braces, as in `str.format`.
 """
 
 import difflib
 from dataclasses import dataclass
+from typing import TypeVar
 
 from dflow._frames import Frame
+from dflow._images import Image, open_image
 from dflow._runner import RowJob
 
 # A brace group holding any of these is prose or JSON, never a column reference.
 _LITERAL_CHARS = frozenset("\"'{},\n")
+_IMAGE_SPEC = "image"
 
 
 @dataclass(frozen=True)
@@ -26,6 +30,7 @@ class _Field:
 
 
 _Part = str | _Field
+T = TypeVar("T")
 
 
 def build_jobs(frame: Frame, template: str) -> list[RowJob]:
@@ -33,18 +38,33 @@ def build_jobs(frame: Frame, template: str) -> list[RowJob]:
     parts = _parse(template, frozenset(frame.columns))
     used = dict.fromkeys(part.column for part in parts if isinstance(part, _Field))
     values = {name: frame.values(name) for name in used}
-    return [
-        RowJob(index=i, prompt="".join(_render(part, values, i) for part in parts))
-        for i in range(frame.height)
-    ]
+    return [_job(row, parts, values) for row in range(frame.height)]
 
 
-def _render(part: _Part, values: dict[str, list[object]], row: int) -> str:
+def _job(row: int, parts: list[_Part], values: dict[str, list[object]]) -> RowJob:
+    try:
+        pieces = [_render(part, values, row) for part in parts]
+    except (OSError, TypeError, ValueError) as exc:
+        raise type(exc)(f"row {row} (0-based position): {exc}") from exc
+    images = [piece for piece in pieces if isinstance(piece, Image)]
+    if not images:
+        text = "".join(piece for piece in pieces if isinstance(piece, str))
+        return RowJob(index=row, prompt=text, key=text)
+    return RowJob(
+        index=row,
+        prompt=lambda: [p if isinstance(p, str) else p.load() for p in _merge_text(pieces)],
+        key="".join(p if isinstance(p, str) else f"<image {p.identity}>" for p in pieces),
+    )
+
+
+def _render(part: _Part, values: dict[str, list[object]], row: int) -> str | Image:
     if isinstance(part, str):
         return part
     value = values[part.column][row]
-    # An empty cell goes into the prompt as empty text, not as the word 'nan' or 'None'.
-    return "" if value is None else format(value, part.spec)
+    if value is None:
+        # An empty cell goes into the prompt as empty text, not as the word 'nan' or 'None'.
+        return ""
+    return open_image(value) if part.spec == _IMAGE_SPEC else format(value, part.spec)
 
 
 def _parse(text: str, known: frozenset[str]) -> list[_Part]:
@@ -104,11 +124,12 @@ def _is_one_group(inner: str) -> bool:
     return inner.startswith("{") and _matching_brace(inner, 0) == len(inner) - 1
 
 
-def _merge_text(parts: list[_Part]) -> list[_Part]:
-    merged: list[_Part] = []
+def _merge_text(parts: list[str | T]) -> list[str | T]:
+    """Join neighbouring pieces of text and drop empty ones."""
+    merged: list[str | T] = []
     for part in parts:
         if isinstance(part, str) and merged and isinstance(merged[-1], str):
             merged[-1] += part
-        else:
+        elif part != "":
             merged.append(part)
     return merged
