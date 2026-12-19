@@ -547,6 +547,24 @@ the rows that finished before the error. When Pydantic AI knows the model's pric
 as `about $0.42`, and `flow.usage.cost` holds the figure. It is an estimate from a price table,
 so your provider's bill is the real number.
 
+## Batch pricing
+
+Providers charge less, typically half, for requests sent through their batch API, in exchange
+for answering later. `batch=True` sends each call's rows that way.
+
+```python
+flow = DFlow(model="anthropic:claude-haiku-5-5", batch=True, cache="answers.jsonl")
+df = flow.map_column(df, prompt="Summarise: {review}", output_column="summary")
+```
+
+- The call waits until the answers are back. That is often minutes, and a provider may take up
+  to a day, so use it for work that does not need an answer now.
+- Keep the program running while it waits. If it stops, the batch is lost. With a `cache`, the
+  answers that did arrive are kept.
+- The model has to have a batch API.
+- `concurrency` does not apply, since all rows are sent together, and `token_budget` is checked
+  before a batch is sent, not during it.
+
 ## Token budget
 
 Set `token_budget` to cap what a `DFlow` object may spend, input and output tokens together,
@@ -566,8 +584,9 @@ little above it.
 
 ## When a row fails
 
-- `on_error="raise"` (default): the first failure is raised with a note giving the row position,
-  and the remaining calls are cancelled.
+- `on_error="raise"` (default): the first failure is raised with a note giving the row position.
+  No further rows are sent. Rows already with the model are left to finish first, since they
+  are paid for, so with a `cache` their answers are kept.
 - `on_error="null"`: failed rows are left empty and a `RuntimeWarning` says how many failed.
 
 ```python

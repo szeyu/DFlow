@@ -20,7 +20,7 @@ from dflow._runner import (
     check_token_budget,
     run_jobs,
 )
-from dflow._usage import Usage, summarise
+from dflow._usage import Meter, Usage
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -71,10 +71,15 @@ class DFlow:
         token_budget: Stop sending rows once this object has used this many tokens, input
             and output together, over all its calls. A row that is not sent fails with
             ``TokenBudgetExceeded`` and follows ``on_error``. Calls already in flight when
-            the budget is reached still finish, so the total can end a little above it.
+            the budget is reached still finish and are counted, so the total can end a little
+            above it.
         ask_repeats: Rows whose filled-in prompt is exactly the same are sent once per call
             and share the answer. Set this to True to send every row, for example when each
             row should get a different made-up answer to the same prompt.
+        batch: Send each call's rows through the provider's batch API. Providers charge
+            less for it, typically half, and answers can take from minutes up to a day, so
+            the call waits that long. The model must have a batch API. ``concurrency`` does
+            not apply, and ``token_budget`` is checked before a batch is sent, not during it.
         api_keys: Optional keys by model-string prefix, e.g. ``{"anthropic": "sk-..."}``, used
             instead of the environment variable for that provider.
 
@@ -94,6 +99,7 @@ class DFlow:
         progress: bool = False,
         token_budget: int | None = None,
         ask_repeats: bool = False,
+        batch: bool = False,
         api_keys: Mapping[str, str] | None = None,
     ) -> None:
         check_concurrency(concurrency)
@@ -106,9 +112,10 @@ class DFlow:
         self.progress = progress
         self.token_budget = token_budget
         self.ask_repeats = ask_repeats
+        self.batch = batch
         self.api_keys = dict(api_keys or {})
         self.last_run = Usage()
-        self.usage = Usage()
+        self._meter = Meter()
 
     async def amap_column(
         self,
@@ -280,15 +287,19 @@ class DFlow:
             cache=self.cache,
             token_budget=self.token_budget,
             ask_repeats=self.ask_repeats,
-            tokens_spent=self.usage.input_tokens + self.usage.output_tokens,
+            batch=self.batch,
             progress=progress if progress is not None else self.progress,
             web_searches=_DEFAULT_SEARCHES if web_search is True else int(web_search),
             web_fetch=web_fetch,
         )
 
-    async def _run(self, frame: Frame, prompt: str, spec: MapSpec) -> list[RowResult]:
-        return await run_jobs(spec, build_jobs(frame, prompt), self._record)
+    @property
+    def usage(self) -> Usage:
+        return self._meter.total
 
-    def _record(self, finished: list[RowResult]) -> None:
-        self.last_run = summarise(finished)
-        self.usage += self.last_run
+    async def _run(self, frame: Frame, prompt: str, spec: MapSpec) -> list[RowResult]:
+        meter = self._meter.call()
+        try:
+            return await run_jobs(spec, build_jobs(frame, prompt), meter)
+        finally:
+            self.last_run = meter.used

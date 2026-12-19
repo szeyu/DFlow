@@ -1,15 +1,22 @@
 import asyncio
+import contextlib
 import random
 import sys
 import warnings
-from collections.abc import Callable, Sequence
+from collections.abc import Coroutine, Sequence
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, Literal, get_args
 
 from pydantic_ai import Agent, UserContent
 from pydantic_ai.agent import AgentRunResult
-from pydantic_ai.capabilities import AbstractCapability, WebFetch, WebSearch
+from pydantic_ai.capabilities import (
+    AbstractCapability,
+    BatchModelRequests,
+    WebFetch,
+    WebSearch,
+)
 from pydantic_ai.exceptions import (
     ModelAPIError,
     ModelAuthenticationError,
@@ -25,6 +32,7 @@ from pydantic_ai.models import Model
 from dflow._cache import MISS, AnswerCache
 from dflow._progress import open_progress
 from dflow._rows import Answered, Failed, RowJob, RowResult
+from dflow._usage import CallMeter
 
 ErrorPolicy = Literal["raise", "null"]
 
@@ -41,6 +49,11 @@ RETRYABLE_ERRORS = (
     ModelConnectionError,
 )
 _BACKOFF_CAP_SECONDS = 30.0
+
+# With batch on: how long rows gather before the batch is submitted, and how long to wait
+# before first asking the provider whether it is done (the wait then grows by half each time).
+BATCH_GATHER_SECONDS = 5.0
+BATCH_POLL_SECONDS = 30.0
 _RETRY_AFTER_CAP_SECONDS = 60.0
 
 # Pydantic AI's wording when a decision model (such as TypeSafe's Jev) is given a yes/no output
@@ -72,8 +85,18 @@ class MapSpec:
     web_fetch: bool = False
     ask_repeats: bool = False
     """Send every row, even when an earlier row in the call asks exactly the same thing."""
-    tokens_spent: int = 0
-    """Tokens the flow had used before this call; they count against the budget."""
+    batch: bool = False
+    """Send the rows through the provider's batch API: cheaper, and slower to come back."""
+
+    def answer_scope(self) -> dict[str, Any]:
+        """The settings that decide what the answer to a prompt is. An answer is cached under
+        these and the prompt, so a setting added above that changes answers belongs here too."""
+        return {
+            "model_id": self.model.model_id,
+            "system_prompt": self.system_prompt,
+            "output_type": self.output_type,
+            "web": (self.web_searches, self.web_fetch),
+        }
 
     def __post_init__(self) -> None:
         if self.on_error not in get_args(ErrorPolicy):
@@ -104,59 +127,73 @@ class TokenBudgetExceeded(RuntimeError):
     """A row was not sent because the flow had already used its token budget."""
 
 
+class _NotSent:
+    """Stands for a row that was held back because another row had already stopped the call."""
+
+
+_NOT_SENT = _NotSent()
+
+
 async def run_jobs(
-    spec: MapSpec,
-    jobs: Sequence[RowJob | Failed],
-    record: Callable[[list[RowResult]], None],
+    spec: MapSpec, jobs: Sequence[RowJob | Failed], meter: CallMeter
 ) -> list[RowResult]:
     """Answer every job, or apply the error policy to the ones that cannot be answered.
 
-    `record` is called once with the rows that finished, also when the call ends by raising
-    or by being interrupted, so what was paid for is known either way.
+    Each row that finishes is added to `meter` as it finishes, so what was paid for is known
+    even when the call ends by raising or by being interrupted.
 
     A job that arrives already failed (its cell could not be used) follows the same policy as
     a failed model call, with two differences: under "raise" it is raised before any model call
     is paid for, and if no row at all could be built that is a mistake in the setup, so it is
     raised whatever the policy.
+
+    When a row raises, no further row is sent, but rows already with the model are left to
+    finish: they are paid for, so their answers are counted and cached before the error is
+    raised.
     """
     unusable = [job for job in jobs if isinstance(job, Failed)]
     if unusable and (spec.on_error == "raise" or len(unusable) == len(jobs)):
         _annotate(unusable[0].error, unusable[0].index)
         raise unusable[0].error
+    batching = _batching() if spec.batch else None
     agent: Agent[None, Any] = Agent(
         spec.model,
         output_type=spec.output_type,
         instructions=spec.system_prompt,
-        capabilities=_web_capabilities(spec),
+        capabilities=[*_web_capabilities(spec), *([batching] if batching else [])],
     )
-    gate = asyncio.Semaphore(spec.concurrency)
+    # A batch wants every row queued at once, so the cap on calls in flight does not apply,
+    # and it resubmits failed requests itself, so dflow does not retry on top of that.
+    gate = asyncio.Semaphore(max(len(jobs), 1) if batching else spec.concurrency)
+    retries = 0 if batching else spec.max_retries
     cache = _open_cache(spec)
     progress = open_progress(len(jobs), spec.progress)
-    spent = spec.tokens_spent
+    stopped_by: Exception | None = None
 
-    async def run_one(job: RowJob | Failed) -> RowResult:
-        nonlocal spent
-        if isinstance(job, Failed):
-            return job
-        if cache is not None and (stored := cache.lookup(job.key)) is not MISS:
+    async def ask(job: RowJob, cache_key: str) -> RowResult | _NotSent:
+        nonlocal stopped_by
+        if cache is not None and (stored := cache.lookup(cache_key)) is not MISS:
             return Answered(job.index, stored, from_cache=True)
         async with gate:
+            if stopped_by is not None:
+                return _NOT_SENT
             try:
-                if spec.token_budget is not None and spent >= spec.token_budget:
+                if spec.token_budget is not None and meter.tokens_spent >= spec.token_budget:
                     raise TokenBudgetExceeded(
-                        f"token budget of {spec.token_budget:,} reached ({spent:,} used), so "
-                        f"this row was not sent"
+                        f"token budget of {spec.token_budget:,} reached "
+                        f"({meter.tokens_spent:,} used), so this row was not sent"
                     )
                 prompt = job.prompt if isinstance(job.prompt, str) else job.prompt()
-                run = await _answer(agent, prompt, spec.max_retries)
+                run = await _answer(agent, prompt, retries)
             except Exception as exc:
                 if spec.on_error == "null" and not isinstance(exc, SETUP_ERRORS):
                     return Failed(job.index, exc)
-                _annotate(exc, job.index)
-                raise
-        spent += run.usage.input_tokens + run.usage.output_tokens
+                if stopped_by is None:
+                    _annotate(exc, job.index)
+                    stopped_by = exc
+                return _NOT_SENT
         if cache is not None:
-            cache.store(job.key, run.output)
+            cache.store(cache_key, run.output)
         return Answered(
             job.index,
             run.output,
@@ -165,49 +202,60 @@ async def run_jobs(
             cost=run.usage.cost,
         )
 
-    async def run_and_count(job: RowJob | Failed) -> RowResult:
-        result = await run_one(job)
-        progress.advance()
-        return result
-
-    async def repeat(job: RowJob, first: asyncio.Task[RowResult]) -> RowResult:
+    async def repeat(
+        job: RowJob, first: asyncio.Task[RowResult | _NotSent]
+    ) -> RowResult | _NotSent:
         """The answer an earlier row got for the same question, as this row's result."""
         match await first:
             case Answered(value=value, from_cache=from_cache):
-                result: RowResult = Answered(
-                    job.index, value, from_cache=from_cache, repeated=not from_cache
-                )
+                return Answered(job.index, value, from_cache=from_cache, repeated=not from_cache)
             case Failed(error=error):
-                result = Failed(job.index, error)
+                return Failed(job.index, error)
+            case not_sent:
+                return not_sent
+
+    async def finish(row: Coroutine[Any, Any, RowResult | _NotSent]) -> RowResult | _NotSent:
+        result = await row
+        if not isinstance(result, _NotSent):
+            meter.add(result)
         progress.advance()
         return result
 
-    first_error: Exception | None = None
-    tasks: list[asyncio.Task[RowResult]] = []
-    first_asking: dict[str, asyncio.Task[RowResult]] = {}
+    async def passed_on(job: Failed) -> RowResult:
+        return job
+
+    tasks: list[asyncio.Task[RowResult | _NotSent]] = []
+    first_asking: dict[str, asyncio.Task[RowResult | _NotSent]] = {}
+    times_asked: dict[str, int] = {}
     try:
-        async with asyncio.TaskGroup() as group:
+        async with batching or contextlib.nullcontext(), asyncio.TaskGroup() as group:
             for job in jobs:
-                first = None if isinstance(job, Failed) else first_asking.get(job.key)
-                if isinstance(job, RowJob) and first is not None and not spec.ask_repeats:
-                    tasks.append(group.create_task(repeat(job, first)))
+                if isinstance(job, Failed):
+                    tasks.append(group.create_task(finish(passed_on(job))))
                     continue
-                tasks.append(group.create_task(run_and_count(job)))
-                if isinstance(job, RowJob):
-                    first_asking.setdefault(job.key, tasks[-1])
-    except* Exception as failures:
-        first_error = failures.exceptions[0]
+                asked_before = times_asked.get(job.key, 0)
+                times_asked[job.key] = asked_before + 1
+                if asked_before and not spec.ask_repeats:
+                    tasks.append(group.create_task(finish(repeat(job, first_asking[job.key]))))
+                    continue
+                # With ask_repeats each repeat is its own question, so it gets its own cache entry.
+                cache_key = f"{job.key}\x00repeat {asked_before}" if asked_before else job.key
+                tasks.append(group.create_task(finish(ask(job, cache_key))))
+                first_asking.setdefault(job.key, tasks[-1])
     finally:
         progress.close()
-        record([task.result() for task in tasks if _finished(task)])
-    if first_error is not None:
-        # TaskGroup cancels the remaining rows and wraps errors in a group; re-raise the
-        # provider's own exception (outside the handler, keeping its cause) so callers can
-        # catch it by its usual type.
-        raise first_error
-    results = [task.result() for task in tasks]
+    if stopped_by is not None:
+        raise stopped_by
+    results = [result for task in tasks if not isinstance(result := task.result(), _NotSent)]
     _warn_failures(results)
     return results
+
+
+def _batching() -> BatchModelRequests:
+    return BatchModelRequests(
+        max_wait=timedelta(seconds=BATCH_GATHER_SECONDS),
+        poll_interval=timedelta(seconds=BATCH_POLL_SECONDS),
+    )
 
 
 def _web_capabilities(spec: MapSpec) -> list[AbstractCapability[Any]]:
@@ -220,20 +268,10 @@ def _web_capabilities(spec: MapSpec) -> list[AbstractCapability[Any]]:
     return capabilities
 
 
-def _finished(task: asyncio.Task[RowResult]) -> bool:
-    return task.done() and not task.cancelled() and task.exception() is None
-
-
 def _open_cache(spec: MapSpec) -> AnswerCache | None:
     if spec.cache is None:
         return None
-    return AnswerCache(
-        spec.cache,
-        model_id=spec.model.model_id,
-        system_prompt=spec.system_prompt,
-        output_type=spec.output_type,
-        web=(spec.web_searches, spec.web_fetch),
-    )
+    return AnswerCache(spec.cache, **spec.answer_scope())
 
 
 async def _answer(

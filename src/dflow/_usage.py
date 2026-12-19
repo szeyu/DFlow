@@ -80,3 +80,33 @@ def _dollars(cost: Decimal) -> str:
     if cost >= Decimal("0.01") or cost <= 0:
         return f"{cost:,.2f}"
     return f"{round(cost, 1 - cost.adjusted()).normalize():f}"
+
+
+class Meter:
+    """The running total of what a DFlow object has used, shared by all its calls."""
+
+    def __init__(self) -> None:
+        self.total = Usage()
+
+    def call(self) -> "CallMeter":
+        return CallMeter(self)
+
+
+class CallMeter:
+    """What one call has used so far. Each finished row is added at once, to the call and to
+    the shared total, so a budget sees spending by calls running at the same time and nothing
+    is lost when a call ends early."""
+
+    def __init__(self, meter: Meter) -> None:
+        self._meter = meter
+        self.used = Usage()
+
+    def add(self, result: RowResult) -> None:
+        one = summarise([result])
+        self.used += one
+        self._meter.total += one
+
+    @property
+    def tokens_spent(self) -> int:
+        total = self._meter.total
+        return total.input_tokens + total.output_tokens
