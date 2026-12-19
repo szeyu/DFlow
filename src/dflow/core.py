@@ -196,8 +196,48 @@ class DFlow:
             field_cells(output_type, await self._run(frame, prompt, spec), prefix)
         )
 
+    async def afilter(
+        self,
+        df: FrameT,
+        *,
+        prompt: str,
+        system_prompt: str | None = None,
+        on_error: ErrorPolicy = "raise",
+        model: Model | str | None = None,
+        concurrency: int | None = None,
+        max_retries: int | None = None,
+        progress: bool | None = None,
+        web_search: bool | int = False,
+        web_fetch: bool = False,
+    ) -> FrameT:
+        """Return the rows of ``df`` for which the model answers yes, with no column added.
+
+        ``prompt`` is a yes/no question about the row, such as
+        ``"Is this a complaint? {review}"``. With a decision model, put the text in ``prompt``
+        and the question in ``system_prompt``. A row that fails under ``on_error="null"`` is
+        left out, since nothing said yes to it. The other arguments work as in ``map_column``.
+
+        ``filter`` is the blocking form. Inside a running event loop, such as a Jupyter
+        notebook, use ``await flow.afilter(...)``.
+        """
+        frame = adapt(df)
+        spec = self._spec(
+            output_type=bool,
+            system_prompt=system_prompt,
+            on_error=on_error,
+            model=model,
+            concurrency=concurrency,
+            max_retries=max_retries,
+            progress=progress,
+            web_search=web_search,
+            web_fetch=web_fetch,
+        )
+        answers = column_cells("yes", await self._run(frame, prompt, spec))["yes"]
+        return frame.keep([answer is True for answer in answers])
+
     map_column = _blocking(amap_column)
     map_columns = _blocking(amap_columns)
+    filter = _blocking(afilter)
 
     def _spec(
         self,

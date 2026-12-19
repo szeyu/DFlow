@@ -308,6 +308,23 @@ Output:
 |---|---|---|
 | The desk lamp is bright and sturdy, five stars. | The reviewer gives the desk lamp five stars, praising it as bright and sturdy. | Le critique attribue à la lampe de bureau cinq étoiles, la louant pour sa luminosité et sa solidité. |
 
+## Filtering rows
+
+`filter` keeps the rows the model says yes to and adds no column.
+
+```python
+complaints = flow.filter(df, prompt="Is this customer complaining? {review}")
+```
+
+It chains like the other steps, so you can filter cheaply first and spend on the rows that are
+left:
+
+```python
+replies = df.pipe(flow.filter, prompt="Is this customer complaining? {review}").pipe(
+    flow.map_column, prompt="Write a one-line reply to: {review}", output_column="reply"
+)
+```
+
 ## Decision models
 
 TypeSafe's Jev is a decision model. It answers typed questions about a text and writes no text
