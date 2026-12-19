@@ -1,6 +1,7 @@
 """What a run cost: how many rows were asked and how many tokens they used."""
 
 import functools
+import threading
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -87,6 +88,7 @@ class Meter:
 
     def __init__(self) -> None:
         self.total = Usage()
+        self.lock = threading.Lock()
 
     def call(self) -> "CallMeter":
         return CallMeter(self)
@@ -103,8 +105,10 @@ class CallMeter:
 
     def add(self, result: RowResult) -> None:
         one = summarise([result])
-        self.used += one
-        self._meter.total += one
+        # Calls on different threads may share one flow, and `+=` on its total is two steps.
+        with self._meter.lock:
+            self.used += one
+            self._meter.total += one
 
     @property
     def tokens_spent(self) -> int:
@@ -144,5 +148,9 @@ class Estimate:
         return (
             f"{self.rows:,} {'row' if self.rows == 1 else 'rows'}: about "
             f"{self.input_tokens:,} input tokens, {self.output_tokens:,} output tokens{cost} "
-            f"(from {self.sampled:,} sample {'row' if self.sampled == 1 else 'rows'})"
+            + (
+                f"(from {self.sampled:,} sample {'row' if self.sampled == 1 else 'rows'})"
+                if self.sampled
+                else "(nothing is left to ask)"
+            )
         )

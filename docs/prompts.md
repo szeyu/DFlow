@@ -40,6 +40,10 @@ The real run of those 40 rows used 9,551 input tokens. The sample rows are sprea
 frame, repeated rows are counted once, and the five calls are paid for. If your rows vary a lot
 in length, pass a bigger `sample=`. On the command line, add `--estimate`.
 
+Pass the same arguments as the call you are estimating, `output_column` and `examples`
+included. With a `cache`, rows that already have an answer are left out, so the estimate is
+what is still to be paid, and the sample's answers are reused by the full run.
+
 ## Scoring a prompt
 
 Label a few dozen rows by hand, and `score` tells you how often the model agrees with you.
@@ -80,6 +84,7 @@ model, and the change is measured.
 - Text is compared without minding case or outer spaces. It suits labels, yes/no and numbers.
   Free text will rarely match word for word.
 - Keep the expected column out of the prompt.
+- `output_type` is one value. To check a pydantic model, score one field at a time.
 
 ## Comparing models
 

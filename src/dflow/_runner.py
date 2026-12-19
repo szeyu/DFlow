@@ -168,7 +168,7 @@ async def run_jobs(
     # and it resubmits failed requests itself, so dflow does not retry on top of that.
     gate = asyncio.Semaphore(max(len(jobs), 1) if batching else spec.concurrency)
     retries = 0 if batching else spec.max_retries
-    cache = _open_cache(spec)
+    cache = open_cache(spec)
     progress = open_progress(len(jobs), spec.progress)
     stopped_by: Exception | None = None
 
@@ -240,9 +240,7 @@ async def run_jobs(
                 if asked_before and not spec.ask_repeats:
                     tasks.append(group.create_task(finish(repeat(job, first_asking[job.key]))))
                     continue
-                # With ask_repeats each repeat is its own question, so it gets its own cache entry.
-                cache_key = f"{job.key}\x00repeat {asked_before}" if asked_before else job.key
-                tasks.append(group.create_task(finish(ask(job, cache_key))))
+                tasks.append(group.create_task(finish(ask(job, _cache_key(job, asked_before)))))
                 first_asking.setdefault(job.key, tasks[-1])
     finally:
         progress.close()
@@ -251,6 +249,30 @@ async def run_jobs(
     results = [result for task in tasks if not isinstance(result := task.result(), _NotSent)]
     _warn_failures(results)
     return results
+
+
+def _cache_key(job: RowJob, asked_before: int) -> str:
+    """With ask_repeats each repeat is its own question, so it gets its own cache entry."""
+    return f"{job.key}\x00repeat {asked_before}" if asked_before else job.key
+
+
+def to_send(spec: MapSpec, jobs: Sequence[RowJob | Failed]) -> list[RowJob]:
+    """The jobs a run would call the model for: not repeats of an earlier row, unless the spec
+    asks for those, and not rows whose answer is already in the cache."""
+    cache = open_cache(spec)
+    times_asked: dict[str, int] = {}
+    sending: list[RowJob] = []
+    for job in jobs:
+        if isinstance(job, Failed):
+            continue
+        asked_before = times_asked.get(job.key, 0)
+        times_asked[job.key] = asked_before + 1
+        if asked_before and not spec.ask_repeats:
+            continue
+        if cache is not None and cache.lookup(_cache_key(job, asked_before)) is not MISS:
+            continue
+        sending.append(job)
+    return sending
 
 
 def _batching() -> BatchModelRequests:
@@ -272,7 +294,7 @@ def _web_capabilities(spec: MapSpec) -> list[AbstractCapability[Any]]:
     return capabilities
 
 
-def _open_cache(spec: MapSpec) -> AnswerCache | None:
+def open_cache(spec: MapSpec) -> AnswerCache | None:
     if spec.cache is None:
         return None
     return AnswerCache(spec.cache, **spec.answer_scope())
