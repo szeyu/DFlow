@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Question about a model or provider
+    url: https://ai.pydantic.dev/models/
+    about: Model names, API keys and provider settings come from Pydantic AI. Its docs are the place to look first.
