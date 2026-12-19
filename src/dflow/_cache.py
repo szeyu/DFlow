@@ -1,7 +1,8 @@
 """Answers already paid for, kept in a JSON-lines file so a rerun does not ask for them again.
 
 An answer is stored under a key made from everything that decides it: the model, the system
-prompt, the output type and the rendered prompt. Change any of them and the row is asked again.
+prompt, the output type, whether it may use the web, and the rendered prompt. Change any of
+them and the row is asked again.
 Each answer is appended as soon as it arrives, so a run that is interrupted keeps what it finished.
 """
 
@@ -18,7 +19,13 @@ MISS: Final = object()
 
 class AnswerCache:
     def __init__(
-        self, path: Path, *, model_id: str, system_prompt: str | None, output_type: Any
+        self,
+        path: Path,
+        *,
+        model_id: str,
+        system_prompt: str | None,
+        output_type: Any,
+        web: tuple[int, bool] = (0, False),
     ) -> None:
         self._path = path
         try:
@@ -30,6 +37,9 @@ class AnswerCache:
                 "a Literal or a pydantic model, or leave the cache off for this call."
             ) from exc
         self._scope = [model_id, system_prompt, schema]
+        if web != (0, False):
+            # Added only when the web is used, so answers stored before this option still match.
+            self._scope.append({"web_search": web[0], "web_fetch": web[1]})
         self._stored = _load(path)
 
     def lookup(self, prompt: str) -> Any:

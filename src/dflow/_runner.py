@@ -9,6 +9,7 @@ from typing import Any, Literal, get_args
 
 from pydantic_ai import Agent, UserContent
 from pydantic_ai.agent import AgentRunResult
+from pydantic_ai.capabilities import AbstractCapability, WebFetch, WebSearch
 from pydantic_ai.exceptions import (
     ModelAPIError,
     ModelAuthenticationError,
@@ -66,6 +67,9 @@ class MapSpec:
     cache: Path | None
     progress: bool
     token_budget: int | None = None
+    web_searches: int = 0
+    """How many web searches one row may make; 0 turns searching off."""
+    web_fetch: bool = False
     tokens_spent: int = 0
     """Tokens the flow had used before this call; they count against the budget."""
 
@@ -75,6 +79,8 @@ class MapSpec:
         check_concurrency(self.concurrency)
         check_max_retries(self.max_retries)
         check_token_budget(self.token_budget)
+        if self.web_searches < 0:
+            raise ValueError("web_search must be True, False or a number of searches from 0 up")
 
 
 def check_concurrency(concurrency: int) -> None:
@@ -115,7 +121,12 @@ async def run_jobs(
     if unusable and (spec.on_error == "raise" or len(unusable) == len(jobs)):
         _annotate(unusable[0].error, unusable[0].index)
         raise unusable[0].error
-    agent = Agent(spec.model, output_type=spec.output_type, instructions=spec.system_prompt)
+    agent: Agent[None, Any] = Agent(
+        spec.model,
+        output_type=spec.output_type,
+        instructions=spec.system_prompt,
+        capabilities=_web_capabilities(spec),
+    )
     gate = asyncio.Semaphore(spec.concurrency)
     cache = _open_cache(spec)
     progress = open_progress(len(jobs), spec.progress)
@@ -171,6 +182,16 @@ async def run_jobs(
     return results
 
 
+def _web_capabilities(spec: MapSpec) -> list[AbstractCapability[Any]]:
+    """The provider's own search and page-fetch tools. A model without them raises UserError."""
+    capabilities: list[AbstractCapability[Any]] = []
+    if spec.web_searches:
+        capabilities.append(WebSearch(max_uses=spec.web_searches))
+    if spec.web_fetch:
+        capabilities.append(WebFetch())
+    return capabilities
+
+
 def _finished(task: asyncio.Task[RowResult]) -> bool:
     return task.done() and not task.cancelled() and task.exception() is None
 
@@ -183,6 +204,7 @@ def _open_cache(spec: MapSpec) -> AnswerCache | None:
         model_id=spec.model.model_id,
         system_prompt=spec.system_prompt,
         output_type=spec.output_type,
+        web=(spec.web_searches, spec.web_fetch),
     )
 
 
