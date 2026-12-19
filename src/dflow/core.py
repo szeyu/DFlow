@@ -1,6 +1,8 @@
 import asyncio
+import os
 import warnings
 from collections.abc import Mapping
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar, get_args
 
 from pydantic import BaseModel
@@ -29,6 +31,9 @@ class DFlow:
         max_retries: How many times a row is tried again after a rate-limit, overload, server or
             connection error, waiting between tries. 0 turns retrying off. Each call can
             override it.
+        cache: Path of a file to keep answers in. A row whose model, system prompt, output
+            type and rendered prompt match a stored answer is not sent again, so an interrupted
+            run can be rerun and only the missing rows are asked. Off by default.
         api_keys: Optional keys by model-string prefix, e.g. ``{"anthropic": "sk-..."}``, used
             instead of the environment variable for that provider.
     """
@@ -39,6 +44,7 @@ class DFlow:
         *,
         concurrency: int = 8,
         max_retries: int = 3,
+        cache: str | os.PathLike[str] | None = None,
         api_keys: Mapping[str, str] | None = None,
     ) -> None:
         _check_concurrency(concurrency)
@@ -46,6 +52,7 @@ class DFlow:
         self.model = model
         self.concurrency = concurrency
         self.max_retries = max_retries
+        self.cache = Path(cache) if cache is not None else None
         self.api_keys = dict(api_keys or {})
 
     def map_column(
@@ -188,6 +195,7 @@ class DFlow:
             concurrency=concurrency if concurrency is not None else self.concurrency,
             max_retries=max_retries if max_retries is not None else self.max_retries,
             on_error=on_error,
+            cache=self.cache,
         )
 
 
