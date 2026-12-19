@@ -70,6 +70,8 @@ class MapSpec:
     web_searches: int = 0
     """How many web searches one row may make; 0 turns searching off."""
     web_fetch: bool = False
+    ask_repeats: bool = False
+    """Send every row, even when an earlier row in the call asks exactly the same thing."""
     tokens_spent: int = 0
     """Tokens the flow had used before this call; they count against the budget."""
 
@@ -162,11 +164,31 @@ async def run_jobs(
         progress.advance()
         return result
 
+    async def repeat(job: RowJob, first: asyncio.Task[RowResult]) -> RowResult:
+        """The answer an earlier row got for the same question, as this row's result."""
+        match await first:
+            case Answered(value=value, from_cache=from_cache):
+                result: RowResult = Answered(
+                    job.index, value, from_cache=from_cache, repeated=not from_cache
+                )
+            case Failed(error=error):
+                result = Failed(job.index, error)
+        progress.advance()
+        return result
+
     first_error: Exception | None = None
     tasks: list[asyncio.Task[RowResult]] = []
+    first_asking: dict[str, asyncio.Task[RowResult]] = {}
     try:
         async with asyncio.TaskGroup() as group:
-            tasks = [group.create_task(run_and_count(job)) for job in jobs]
+            for job in jobs:
+                first = None if isinstance(job, Failed) else first_asking.get(job.key)
+                if isinstance(job, RowJob) and first is not None and not spec.ask_repeats:
+                    tasks.append(group.create_task(repeat(job, first)))
+                    continue
+                tasks.append(group.create_task(run_and_count(job)))
+                if isinstance(job, RowJob):
+                    first_asking.setdefault(job.key, tasks[-1])
     except* Exception as failures:
         first_error = failures.exceptions[0]
     finally:

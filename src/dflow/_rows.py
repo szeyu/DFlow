@@ -28,6 +28,8 @@ class Answered:
     input_tokens: int = 0
     output_tokens: int = 0
     from_cache: bool = False
+    repeated: bool = False
+    """True when an earlier row in the same call asked the same thing and this is its answer."""
 
 
 @dataclass(frozen=True)

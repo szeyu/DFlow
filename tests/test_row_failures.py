@@ -64,9 +64,10 @@ async def test_failed_row_warning_points_at_the_callers_line_when_awaited() -> N
 
 
 def test_unusable_cell_is_an_empty_row_when_errors_are_nulled(tmp_path: Path) -> None:
-    good = tmp_path / "a.png"
+    good, other = tmp_path / "a.png", tmp_path / "b.png"
     good.write_bytes(png())
-    df = pd.DataFrame({"photo": [str(good), str(tmp_path / "gone.png"), str(good)]})
+    other.write_bytes(png())
+    df = pd.DataFrame({"photo": [str(good), str(tmp_path / "gone.png"), str(other)]})
     fake, sent = model()
 
     with pytest.warns(RuntimeWarning, match=r"1 of 3 rows failed.*row 1.*gone\.png"):
