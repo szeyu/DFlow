@@ -1,8 +1,13 @@
 import asyncio
+import concurrent.futures
+import contextlib
+import contextvars
 import dataclasses
 import difflib
 import functools
 import os
+import sys
+import threading
 from collections.abc import Callable, Coroutine, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Concatenate, ParamSpec, TypeVar
@@ -17,6 +22,7 @@ from dflow._rows import RowJob, RowResult, column_cells, field_cells
 from dflow._runner import (
     ErrorPolicy,
     MapSpec,
+    called_from,
     check_concurrency,
     check_max_retries,
     check_token_budget,
@@ -45,13 +51,53 @@ def _blocking(
             asyncio.get_running_loop()
         except RuntimeError:
             return asyncio.run(method(self, *args, **kwargs))
-        raise RuntimeError(
-            f"This sync DFlow method was called inside a running event loop (for example a "
-            f"Jupyter notebook). Use the async variant instead: "
-            f"`await flow.{method.__name__}(...)`."
-        )
+        # A loop is already running here, as in a Jupyter cell, and it cannot run a second
+        # one. The call gets a thread and a loop of its own, and this thread waits for it.
+        calling = sys._getframe(1)
+        with called_from(calling.f_code.co_filename, calling.f_lineno):
+            return _on_its_own_thread(method(self, *args, **kwargs))
 
     return run
+
+
+def _on_its_own_thread(call: Coroutine[Any, Any, R]) -> R:
+    """Run `call` to the end on a new thread with its own event loop, and wait for it.
+
+    Ctrl-C, or a notebook's stop button, reaches only the waiting thread, so it is passed on:
+    the call is cancelled and has wound down before the interrupt is raised here.
+    """
+    outcome: concurrent.futures.Future[R] = concurrent.futures.Future()
+    started = threading.Event()
+    stop: list[Callable[[], object]] = []
+
+    async def cancellable() -> R:
+        loop, task = asyncio.get_running_loop(), asyncio.current_task()
+        assert task is not None
+        stop.append(lambda: loop.call_soon_threadsafe(task.cancel))
+        started.set()
+        return await call
+
+    def work() -> None:
+        try:
+            outcome.set_result(asyncio.run(cancellable()))
+        except BaseException as exc:
+            outcome.set_exception(exc)
+        finally:
+            started.set()
+
+    thread = threading.Thread(
+        target=contextvars.copy_context().run, args=(work,), name="dflow", daemon=True
+    )
+    thread.start()
+    try:
+        return outcome.result()
+    except KeyboardInterrupt:
+        started.wait()
+        with contextlib.suppress(RuntimeError):  # the loop has already closed
+            for cancel in stop:
+                cancel()
+        thread.join()
+        raise
 
 
 class DFlow:
@@ -149,8 +195,8 @@ class DFlow:
         ``web_fetch=True`` lets it open pages, such as a link held in a column. Both use the
         provider's own tools, so the model has to support them.
 
-        ``map_column`` is the blocking form. Inside a running event loop, such as a Jupyter
-        notebook, use ``await flow.amap_column(...)``.
+        ``map_column`` is the blocking form and works in a notebook too. Inside your own async
+        code, use ``await flow.amap_column(...)`` so the event loop is not held up.
         """
         frame = adapt(df)
         spec = self._spec(
@@ -187,8 +233,8 @@ class DFlow:
         Column names are the field names, optionally prefixed with ``prefix``. The other
         arguments work as in ``map_column``.
 
-        ``map_columns`` is the blocking form. Inside a running event loop, such as a Jupyter
-        notebook, use ``await flow.amap_columns(...)``.
+        ``map_columns`` is the blocking form and works in a notebook too. Inside your own async
+        code, use ``await flow.amap_columns(...)`` so the event loop is not held up.
         """
         frame = adapt(df)
         if not (isinstance(output_type, type) and issubclass(output_type, BaseModel)):
@@ -232,8 +278,8 @@ class DFlow:
         and the question in ``system_prompt``. A row that fails under ``on_error="null"`` is
         left out, since nothing said yes to it. The other arguments work as in ``map_column``.
 
-        ``filter`` is the blocking form. Inside a running event loop, such as a Jupyter
-        notebook, use ``await flow.afilter(...)``.
+        ``filter`` is the blocking form and works in a notebook too. Inside your own async
+        code, use ``await flow.afilter(...)`` so the event loop is not held up.
         """
         frame = adapt(df)
         spec = self._spec(

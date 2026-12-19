@@ -114,15 +114,13 @@ A later step can use any column an earlier step created.
 
 ## Notebooks and async code
 
-The sync methods call `asyncio.run`, which cannot run inside an existing event loop. In Jupyter,
-or any `async def`, use the async variants with `await`:
+The sync methods work in scripts and in Jupyter. Inside an `async def` (a web server, an agent
+loop) use the async variants so the event loop is not blocked while the rows run:
 
 ```python
 out = await flow.amap_column(df, prompt="Summarise: {review}", output_column="summary")
 out = await flow.amap_columns(df, prompt="Extract: {review}", output_type=ReviewFacts)
 ```
-
-Calling `map_column` inside a running loop raises `RuntimeError` pointing to `amap_column`.
 
 ## Errors
 
@@ -147,7 +145,7 @@ Calling `map_column` inside a running loop raises `RuntimeError` pointing to `am
 - `flow.preview(df, prompt=..., n=3)` returns the prompts the first rows would send, with no
   model call. Use it to check a template before a run (`--preview` on the command line).
 - `flow.filter(df, prompt="Is this a complaint? {review}")` returns only the rows the model
-  says yes to, with no new column (`afilter` in notebooks).
+  says yes to, with no new column (`afilter` in async code).
 - There is also a `dflow` command for one column on a file, no Python needed:
   `dflow run in.csv --prompt "...{col}..." --out out.csv --model provider:name`, with `--labels`,
   `--type`, `--cache`, `--token-budget`, `--web-search`, `--skip-failed`.
@@ -270,7 +268,8 @@ out = DFlow(model=FunctionModel(respond)).map_column(df, prompt="{review}", outp
 - A model string without a provider prefix (`"gpt-6-luna"`): always `provider:model`.
 - Installing bare `dflow` and expecting `openai:` models to work: install the extra.
 - Doubling the braces around JSON in a prompt: not needed, though it still works.
-- Calling sync methods in a notebook: use `await flow.amap_column(...)`.
+- Calling sync methods inside `async def` code: it works but blocks the event loop; use
+  `await flow.amap_column(...)` there.
 - `map_columns` with a non-pydantic `output_type`: raises `TypeError`; use `map_column`.
 - Asking a `typesafe:` model for free text (the default `str`, or a model with a `str` field):
   it raises before sending. See "Decision models".

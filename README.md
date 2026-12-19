@@ -689,16 +689,21 @@ I live in Malaysia.,3,neutral
   failed row empty where the default stops at the first failure.
 - Set `DFLOW_MODEL` once to leave out `--model`. Run `dflow run --help` for the full list.
 
-## Notebooks
+## Notebooks and async code
 
-Jupyter already runs an event loop, so use the async variants there:
+The plain methods work in Jupyter as they do in a script, and the stop button stops the run:
+
+```python
+df = flow.map_column(df, prompt="Summarise: {review}", output_column="summary")
+```
+
+Every method also has an async form with an `a` in front: `amap_column`, `amap_columns`,
+`afilter`, `aestimate` and `ascore`. Use those inside your own `async def` code, such as a web
+server. The plain form works there too, but it holds up the event loop until it finishes.
 
 ```python
 df = await flow.amap_column(df, prompt="Summarise: {review}", output_column="summary")
-df = await flow.amap_columns(df, prompt="Extract facts from: {review}", output_type=Extracted)
 ```
-
-Calling `map_column` inside a running loop raises a `RuntimeError` that points to `amap_column`.
 
 ## Providers
 
