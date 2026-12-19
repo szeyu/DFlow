@@ -37,7 +37,7 @@ flow = DFlow(model="typesafe:jev-latest")
 df = flow.map_columns(df, prompt="{review}", output_type=ReviewFacts)
 ```
 
-Result of a real run of the code above:
+Result:
 
 | review | complaint | sentiment | anger | topics |
 |---|---|---|---|---|
@@ -80,7 +80,7 @@ The package is published as `dflow-llm` and imported as `dflow`. With uv, use
 `uv add "dflow-llm[openai]"`. If the SDK for a model is missing, DFlow raises an `ImportError`
 that names the extra to install.
 
-Python 3.11 to 3.14; CI runs the tests on all four.
+Requires Python 3.11 or newer.
 
 ## Quickstart
 
@@ -212,12 +212,10 @@ DFlow passes it to Pydantic AI unchanged. Model names change often; check the
 | `ollama:<model>` | `OLLAMA_BASE_URL` (your Ollama server's OpenAI-compatible URL) | `openai` |
 | `typesafe:jev-latest` | `TYPESAFE_API_KEY` | `typesafe` |
 
-`.env.example` lists these variables. To pass a key in code instead, key it by the model-string
-prefix: `DFlow(model="anthropic:claude-haiku-5-5", api_keys={"anthropic": "sk-..."})`.
+To pass a key in code instead of the environment, key it by the model-string prefix:
+`DFlow(model="anthropic:claude-haiku-5-5", api_keys={"anthropic": "sk-..."})`.
 
-When stderr is a terminal, Pydantic AI prints a banner once per process, and it checks for
-updates once a day. Set `PYDANTIC_AI_NO_BANNER=1` and `PYDANTIC_AI_NO_VERSION_CHECK=1` to turn
-these off.
+Pydantic AI prints a startup banner in the terminal. Set `PYDANTIC_AI_NO_BANNER=1` to hide it.
 
 ## Decision models
 
@@ -281,39 +279,12 @@ npx skills add szeyu/DFlow
 
 Add `-g` to install it for all your projects. The skill covers extras, model strings, typed and
 multi-column output, decision models, chaining, notebooks, error handling and common mistakes.
-Its source is in [`skills/dflow/`](skills/dflow/SKILL.md), with runnable examples.
+Its source is in [`skills/dflow/`](https://github.com/szeyu/DFlow/tree/main/skills/dflow), with runnable examples.
 
-## Development
+## Contributing
 
-Requires [uv](https://docs.astral.sh/uv/) and [just](https://just.systems/).
-
-```bash
-just setup          # create .venv with dev tools (no provider SDKs)
-just test           # offline tests; never makes a real call
-just lint           # ruff check + format check
-just fmt            # apply ruff fixes and formatting
-just example test   # run the skill examples offline; `just example` uses a real model
-just smoke          # one real model call; needs a key in the environment or .env
-just check-install  # build the wheel and test the bare install and every extra in clean envs
-just build          # sdist and wheel into dist/
-```
-
-## Releasing
-
-Releases are published by `.github/workflows/publish.yml` when a GitHub release is published,
-using PyPI Trusted Publishing, so no PyPI token is stored in the repository.
-
-One-time setup:
-
-1. On PyPI, open Account settings, then Publishing, and add a pending publisher (or, if the
-   `dflow-llm` project already belongs to you, add a publisher on the project's settings page)
-   with: project name `dflow-llm`, owner `szeyu`, repository `DFlow`, workflow `publish.yml`,
-   environment `pypi`.
-2. On GitHub, open the repository's Settings, then Environments, and create an environment named
-   `pypi`. Optionally require a reviewer for it.
-
-To release: bump `version` in `pyproject.toml`, push, then publish a GitHub release.
+See [CONTRIBUTING.md](https://github.com/szeyu/DFlow/blob/main/CONTRIBUTING.md) for the development setup and how releases are made.
 
 ## License
 
-Apache License 2.0. See [LICENSE](LICENSE).
+Apache License 2.0. See [LICENSE](https://github.com/szeyu/DFlow/blob/main/LICENSE).
