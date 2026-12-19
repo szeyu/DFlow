@@ -543,8 +543,9 @@ print(flow.usage.input_tokens)
 On a bigger run with a cache it reads like
 `1,200 rows (200 from cache, 3 failed): 340,000 input tokens, 28,000 output tokens`. Rows
 answered from the cache and rows that failed add no tokens. If a call raises, `last_run` covers
-the rows that finished before the error. Multiply the token counts by
-your provider's current prices to get the cost.
+the rows that finished before the error. When Pydantic AI knows the model's price, the report ends with an estimate in US dollars, such
+as `about $0.42`, and `flow.usage.cost` holds the figure. It is an estimate from a price table,
+so your provider's bill is the real number.
 
 ## Token budget
 

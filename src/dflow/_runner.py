@@ -157,7 +157,13 @@ async def run_jobs(
         spent += run.usage.input_tokens + run.usage.output_tokens
         if cache is not None:
             cache.store(job.key, run.output)
-        return Answered(job.index, run.output, run.usage.input_tokens, run.usage.output_tokens)
+        return Answered(
+            job.index,
+            run.output,
+            run.usage.input_tokens,
+            run.usage.output_tokens,
+            cost=run.usage.cost,
+        )
 
     async def run_and_count(job: RowJob | Failed) -> RowResult:
         result = await run_one(job)
