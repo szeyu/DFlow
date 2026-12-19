@@ -13,7 +13,7 @@
 </p>
 
 ```bash
-pip install "dflow-llm[openai]"
+pip install "dflow-llm[all]"
 ```
 
 ## Example
@@ -81,20 +81,21 @@ DFlow handles the parts of that loop that are easy to get wrong:
 
 ## Install
 
-Pick the extra for the provider you use. The bare package installs no provider SDK.
+`dflow-llm[all]` installs every supported provider. To install only one, pick its extra. A
+plain `pip install dflow-llm` installs no provider SDK.
 
 | You use | Install |
 |---|---|
+| Every provider | `pip install "dflow-llm[all]"` |
 | OpenAI (`openai:`) | `pip install "dflow-llm[openai]"` |
 | Anthropic (`anthropic:`) | `pip install "dflow-llm[anthropic]"` |
 | Google Gemini (`google:`) | `pip install "dflow-llm[google]"` |
 | OpenRouter (`openrouter:`) | `pip install "dflow-llm[openrouter]"` |
 | Ollama (`ollama:`) | `pip install "dflow-llm[openai]"` |
 | TypeSafe Jev (`typesafe:`) | `pip install "dflow-llm[typesafe]"` |
-| All of the above | `pip install "dflow-llm[all]"` |
 
 The package is published as `dflow-llm` and imported as `dflow`. It needs Python 3.11 or newer.
-With uv, use `uv add "dflow-llm[openai]"`. If a model's SDK is missing, the error names the extra
+With uv, use `uv add "dflow-llm[all]"`. If a model's SDK is missing, the error names the extra
 to install.
 
 ## Quickstart
@@ -116,6 +117,14 @@ df = flow.map_column(
 print(df)
 ```
 
+Output (the wording depends on the model):
+
+| review | sentiment |
+|---|---|
+| The food was amazing! | The sentiment of this review is positive, expressing strong satisfaction with the food. |
+| Service was slow. | The sentiment of this review is negative, as it expresses dissatisfaction with the service being slow. |
+| I live in Malaysia. | I don't see a review in your message. Could you paste the text? ... |
+
 A few things to know:
 
 - `{review}` refers to the `review` column. You can use any column, and several in one prompt.
@@ -129,9 +138,9 @@ A few things to know:
 
 ## Typed output
 
-Ask a model for sentiment with no type and you get "Positive.", "Negative." or a whole sentence.
-With `output_type`, every cell is one of the values you listed. The answer is validated, and the
-model is asked again if it does not fit.
+Free text is hard to use as data. In the output above, each answer is a full sentence, and the
+third row got a question back in place of an answer. With `output_type`, every cell is one of the
+values you listed. The answer is validated, and the model is asked again if it does not fit.
 
 ```python
 from typing import Literal
@@ -143,6 +152,14 @@ df = flow.map_column(
     output_type=Literal["positive", "negative", "neutral"],
 )
 ```
+
+Output:
+
+| review | sentiment |
+|---|---|
+| The food was amazing! | positive |
+| Service was slow. | negative |
+| I live in Malaysia. | neutral |
 
 `output_type` takes anything Pydantic AI accepts as an output type. `int`, `float` and `bool`
 give numeric and boolean columns.
@@ -163,8 +180,13 @@ class Extracted(BaseModel):
 
 df = pd.DataFrame({"review": ["The desk lamp is bright and sturdy, five stars."]})
 df = flow.map_columns(df, prompt="Extract facts from: {review}", output_type=Extracted)
-# columns: review, product, stars
 ```
+
+Output:
+
+| review | product | stars |
+|---|---|---|
+| The desk lamp is bright and sturdy, five stars. | desk lamp | 5 |
 
 Pass `prefix="facts_"` to name the new columns `facts_product`, and so on.
 
@@ -178,6 +200,12 @@ df = df.pipe(
     flow.map_column, prompt="Summarise in one sentence: {review}", output_column="summary"
 ).pipe(flow.map_column, prompt="Translate to French: {summary}", output_column="summary_fr")
 ```
+
+Output:
+
+| review | summary | summary_fr |
+|---|---|---|
+| The desk lamp is bright and sturdy, five stars. | The reviewer gives the desk lamp five stars, praising it as bright and sturdy. | Le critique attribue à la lampe de bureau cinq étoiles, la louant pour sa luminosité et sa solidité. |
 
 ## Decision models
 
@@ -198,15 +226,27 @@ Put the text to judge in `prompt` and the question in `system_prompt`, or in eac
 description when you use `map_columns`:
 
 ```python
+reviews = pd.DataFrame(
+    {"review": ["The food was amazing!", "Service was slow.", "I live in Malaysia."]}
+)
+
 jev = DFlow(model="typesafe:jev-latest")
 df = jev.map_column(
-    df,
+    reviews,
     prompt="{review}",
     output_column="complaint",
     output_type=bool,
     system_prompt="Is the customer complaining?",
 )
 ```
+
+Output:
+
+| review | complaint |
+|---|---|
+| The food was amazing! | False |
+| Service was slow. | True |
+| I live in Malaysia. | False |
 
 A `bool` column needs its question in `system_prompt`. With the question only in `prompt`, Jev
 has nothing to answer and the call raises. A `Literal` column works either way, because its
