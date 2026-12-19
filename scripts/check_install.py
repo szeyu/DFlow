@@ -162,6 +162,8 @@ def main() -> int:
                     cwd=tmp,
                     env=probe_env,
                 )
+                # The `dflow` command is installed and starts.
+                run([str(env_dir / "bin" / "dflow"), "run", "--help"], cwd=tmp, env=probe_env)
                 print(f"PASS {label:12} imports {expected or 'no SDK'}; absent {forbidden}")
             except subprocess.CalledProcessError as exc:
                 failures += 1
