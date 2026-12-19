@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/szeyu/DFlow/main/assets/dflow-mascot.png" alt="A new table column with eyes, stepping in beside two existing columns" width="186">
+</p>
+
 <h1 align="center">DFlow</h1>
 
 <p align="center">
