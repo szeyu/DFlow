@@ -80,8 +80,9 @@ class MapSpec:
     cache: Path | None
     progress: bool
     token_budget: int | None = None
-    web_searches: int = 0
-    """How many web searches one row may make; 0 turns searching off."""
+    web_search: bool | int = False
+    """True lets a row search the web; a number also caps its searches, where the model's
+    provider supports a cap."""
     web_fetch: bool = False
     ask_repeats: bool = False
     """Send every row, even when an earlier row in the call asks exactly the same thing."""
@@ -95,7 +96,7 @@ class MapSpec:
             "model_id": self.model.model_id,
             "system_prompt": self.system_prompt,
             "output_type": self.output_type,
-            "web": (self.web_searches, self.web_fetch),
+            "web": (self.web_search, self.web_fetch),
         }
 
     def __post_init__(self) -> None:
@@ -104,7 +105,7 @@ class MapSpec:
         check_concurrency(self.concurrency)
         check_max_retries(self.max_retries)
         check_token_budget(self.token_budget)
-        if self.web_searches < 0:
+        if self.web_search < 0:
             raise ValueError("web_search must be True, False or a number of searches from 0 up")
 
 
@@ -261,8 +262,10 @@ def _batching() -> BatchModelRequests:
 def _web_capabilities(spec: MapSpec) -> list[AbstractCapability[Any]]:
     """The provider's own search and page-fetch tools. A model without them raises UserError."""
     capabilities: list[AbstractCapability[Any]] = []
-    if spec.web_searches:
-        capabilities.append(WebSearch(max_uses=spec.web_searches))
+    if spec.web_search is True:
+        capabilities.append(WebSearch())
+    elif spec.web_search:
+        capabilities.append(WebSearch(max_uses=spec.web_search))
     if spec.web_fetch:
         capabilities.append(WebFetch())
     return capabilities

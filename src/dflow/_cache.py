@@ -25,7 +25,7 @@ class AnswerCache:
         model_id: str,
         system_prompt: str | None,
         output_type: Any,
-        web: tuple[int, bool] = (0, False),
+        web: tuple[bool | int, bool] = (False, False),
     ) -> None:
         self._path = path
         try:
@@ -37,7 +37,7 @@ class AnswerCache:
                 "a Literal or a pydantic model, or leave the cache off for this call."
             ) from exc
         self._scope = [model_id, system_prompt, schema]
-        if web != (0, False):
+        if any(web):
             # Added only when the web is used, so answers stored before this option still match.
             self._scope.append({"web_search": web[0], "web_fetch": web[1]})
         self._stored = _load(path)
