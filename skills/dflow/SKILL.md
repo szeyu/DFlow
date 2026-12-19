@@ -271,8 +271,22 @@ out = DFlow(model=FunctionModel(respond)).map_column(df, prompt="{review}", outp
 
 ## Examples
 
-Runnable scripts in `examples/`: `basic_sentiment.py`, `typed_labels.py`, `multi_column.py`,
-`decision_model.py`, `polars_frame.py`, `resume_long_run.py`,
-`image_column.py`, `two_models.py`,
-`web_enrichment.py` (needs a real model).
+Runnable scripts in `examples/`:
+
+| Script | Shows |
+|---|---|
+| `basic_sentiment.py` | One new text column |
+| `typed_labels.py` | Answers limited to a list of labels |
+| `multi_column.py` | Several typed columns from one call |
+| `decision_model.py` | Yes/no, labels, probability and multi-label on Jev |
+| `rubric_scoring.py` | Scoring on a scale described in words |
+| `two_models.py` | A different model for each column, each with its own token count |
+| `filter_then_reply.py` | Preview a prompt, keep matching rows, then write replies; budget and cost |
+| `polars_frame.py` | The same calls on a polars DataFrame |
+| `image_column.py` | Asking about a picture in each row |
+| `pdf_invoices.py` | Reading a PDF in each row into typed fields |
+| `web_enrichment.py` | Looking facts up on the web and opening a link (needs a real model) |
+| `resume_long_run.py` | Progress, a cache that resumes, and what the run used |
+| `batch_overnight.py` | Batch pricing (waits on the provider, so it takes minutes) |
+
 Set `DFLOW_MODEL=test` to run them offline.
