@@ -66,6 +66,8 @@ class Comparison:
 
 
 def _spent(usage: Usage) -> str:
+    if usage.rows and usage.from_cache == usage.rows:
+        return "from cache"
     if usage.cost is not None:
         return f"${dollars(usage.cost)}"
     return f"{usage.input_tokens + usage.output_tokens:,} tokens"
