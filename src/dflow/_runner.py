@@ -65,12 +65,16 @@ class MapSpec:
     on_error: ErrorPolicy
     cache: Path | None
     progress: bool
+    token_budget: int | None = None
+    tokens_spent: int = 0
+    """Tokens the flow had used before this call; they count against the budget."""
 
     def __post_init__(self) -> None:
         if self.on_error not in get_args(ErrorPolicy):
             raise ValueError(f"on_error must be 'raise' or 'null', got {self.on_error!r}")
         check_concurrency(self.concurrency)
         check_max_retries(self.max_retries)
+        check_token_budget(self.token_budget)
 
 
 def check_concurrency(concurrency: int) -> None:
@@ -81,6 +85,15 @@ def check_concurrency(concurrency: int) -> None:
 def check_max_retries(max_retries: int) -> None:
     if max_retries < 0:
         raise ValueError("max_retries must be 0 or more")
+
+
+def check_token_budget(token_budget: int | None) -> None:
+    if token_budget is not None and token_budget < 1:
+        raise ValueError("token_budget must be at least 1, or None for no limit")
+
+
+class TokenBudgetExceeded(RuntimeError):
+    """A row was not sent because the flow had already used its token budget."""
 
 
 async def run_jobs(
@@ -106,14 +119,21 @@ async def run_jobs(
     gate = asyncio.Semaphore(spec.concurrency)
     cache = _open_cache(spec)
     progress = open_progress(len(jobs), spec.progress)
+    spent = spec.tokens_spent
 
     async def run_one(job: RowJob | Failed) -> RowResult:
+        nonlocal spent
         if isinstance(job, Failed):
             return job
         if cache is not None and (stored := cache.lookup(job.key)) is not MISS:
             return Answered(job.index, stored, from_cache=True)
         async with gate:
             try:
+                if spec.token_budget is not None and spent >= spec.token_budget:
+                    raise TokenBudgetExceeded(
+                        f"token budget of {spec.token_budget:,} reached ({spent:,} used), so "
+                        f"this row was not sent"
+                    )
                 prompt = job.prompt if isinstance(job.prompt, str) else job.prompt()
                 run = await _answer(agent, prompt, spec.max_retries)
             except Exception as exc:
@@ -121,6 +141,7 @@ async def run_jobs(
                     return Failed(job.index, exc)
                 _annotate(exc, job.index)
                 raise
+        spent += run.usage.input_tokens + run.usage.output_tokens
         if cache is not None:
             cache.store(job.key, run.output)
         return Answered(job.index, run.output, run.usage.input_tokens, run.usage.output_tokens)
