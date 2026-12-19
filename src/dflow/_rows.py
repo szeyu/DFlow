@@ -3,6 +3,7 @@ that results become."""
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from operator import attrgetter
 from typing import Any
 
@@ -28,6 +29,8 @@ class Answered:
     input_tokens: int = 0
     output_tokens: int = 0
     from_cache: bool = False
+    cost: Decimal | None = None
+    """What the call cost in US dollars, when the model's price is known."""
     repeated: bool = False
     """True when an earlier row in the same call asked the same thing and this is its answer."""
 

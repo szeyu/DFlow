@@ -1,6 +1,8 @@
 """What a run cost: how many rows were asked and how many tokens they used."""
 
+import functools
 from dataclasses import dataclass
+from decimal import Decimal
 
 from dflow._rows import Answered, Failed, RowResult
 
@@ -20,6 +22,9 @@ class Usage:
     failed: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
+    cost: Decimal | None = None
+    """Estimated cost in US dollars of the calls whose price is known, or None when no call had
+    a known price. The prices come from Pydantic AI; treat the figure as an estimate."""
 
     def __add__(self, other: "Usage") -> "Usage":
         return Usage(
@@ -29,6 +34,7 @@ class Usage:
             failed=self.failed + other.failed,
             input_tokens=self.input_tokens + other.input_tokens,
             output_tokens=self.output_tokens + other.output_tokens,
+            cost=_add_costs(self.cost, other.cost),
         )
 
     def __str__(self) -> str:
@@ -42,10 +48,11 @@ class Usage:
             if count
         ]
         detail = f" ({', '.join(asides)})" if asides else ""
+        cost = "" if self.cost is None else f", about ${_dollars(self.cost)}"
         return (
             f"{self.rows:,} {'row' if self.rows == 1 else 'rows'}{detail}: "
             f"{self.input_tokens:,} input tokens, "
-            f"{self.output_tokens:,} output tokens"
+            f"{self.output_tokens:,} output tokens{cost}"
         )
 
 
@@ -58,4 +65,18 @@ def summarise(results: list[RowResult]) -> Usage:
         failed=sum(isinstance(r, Failed) for r in results),
         input_tokens=sum(r.input_tokens for r in answered),
         output_tokens=sum(r.output_tokens for r in answered),
+        cost=functools.reduce(_add_costs, (r.cost for r in answered), None),
     )
+
+
+def _add_costs(a: Decimal | None, b: Decimal | None) -> Decimal | None:
+    if a is None or b is None:
+        return a if b is None else b
+    return a + b
+
+
+def _dollars(cost: Decimal) -> str:
+    """Cents for amounts from a cent up, otherwise two significant digits."""
+    if cost >= Decimal("0.01") or cost <= 0:
+        return f"{cost:,.2f}"
+    return f"{round(cost, 1 - cost.adjusted()).normalize():f}"

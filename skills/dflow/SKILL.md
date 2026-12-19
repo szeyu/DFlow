@@ -136,7 +136,8 @@ Calling `map_column` inside a running loop raises `RuntimeError` pointing to `am
   bar if tqdm is installed, plain lines on stderr otherwise.
 - `flow.last_run` is the row and token count of the most recent call and `flow.usage` is the
   total for that `DFlow` object. Both are a `Usage` with `rows`, `from_cache`, `failed`,
-  `input_tokens`, `output_tokens`; `print(flow.last_run)` gives a one-line summary.
+  `input_tokens`, `output_tokens`, and `cost` (estimated US dollars, or None when the price is
+  unknown); `print(flow.last_run)` gives a one-line summary.
 - `flow.preview(df, prompt=..., n=3)` returns the prompts the first rows would send, with no
   model call. Use it to check a template before a run (`--preview` on the command line).
 - `flow.filter(df, prompt="Is this a complaint? {review}")` returns only the rows the model
