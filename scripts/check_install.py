@@ -151,7 +151,8 @@ def main() -> int:
             python = env_dir / "bin" / "python"
             requirement = f"{wheel}[{extra}]" if extra else str(wheel)
             expected = EXPECTED[extra]
-            forbidden = [m for m in SDK_MODULES.values() if m not in expected]
+            # polars is never a dependency: a polars user already has it installed.
+            forbidden = [m for m in SDK_MODULES.values() if m not in expected] + ["polars"]
             try:
                 run(["uv", "venv", "--quiet", "--python", args.python, str(env_dir)], cwd=tmp)
                 run(["uv", "pip", "install", "--quiet", "--python", str(python), requirement])

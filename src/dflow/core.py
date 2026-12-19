@@ -1,20 +1,26 @@
 import asyncio
 import warnings
 from collections.abc import Mapping
-from typing import Any, get_args
+from typing import TYPE_CHECKING, Any, TypeVar, get_args
 
-import pandas as pd
 from pydantic import BaseModel
 from pydantic_ai.models import Model
 
+from dflow._frames import Frame, adapt
 from dflow._models import resolve_model
-from dflow._outputs import attach_column, attach_fields
+from dflow._outputs import column_cells, field_cells
 from dflow._prompts import build_jobs
 from dflow._runner import ErrorPolicy, Failed, MapSpec, RowResult, run_jobs
 
+if TYPE_CHECKING:
+    import pandas as pd
+    import polars as pl
+
+FrameT = TypeVar("FrameT", "pd.DataFrame", "pl.DataFrame")
+
 
 class DFlow:
-    """Add LLM-generated columns to a pandas DataFrame, one model call per row.
+    """Add LLM-generated columns to a pandas or polars DataFrame, one model call per row.
 
     Args:
         model: A Pydantic AI model string such as ``"openai:gpt-6-luna"``, or a Pydantic AI
@@ -44,7 +50,7 @@ class DFlow:
 
     def map_column(
         self,
-        df: pd.DataFrame,
+        df: FrameT,
         *,
         prompt: str,
         output_column: str,
@@ -54,7 +60,7 @@ class DFlow:
         model: Model | str | None = None,
         concurrency: int | None = None,
         max_retries: int | None = None,
-    ) -> pd.DataFrame:
+    ) -> FrameT:
         """Return a copy of ``df`` with ``output_column`` filled by one model call per row.
 
         ``prompt`` is a template whose ``{placeholders}`` name columns of ``df``. Other text in
@@ -82,7 +88,7 @@ class DFlow:
 
     def map_columns(
         self,
-        df: pd.DataFrame,
+        df: FrameT,
         *,
         prompt: str,
         output_type: type[BaseModel],
@@ -92,7 +98,7 @@ class DFlow:
         concurrency: int | None = None,
         max_retries: int | None = None,
         prefix: str = "",
-    ) -> pd.DataFrame:
+    ) -> FrameT:
         """Return a copy of ``df`` with one new column per field of the pydantic ``output_type``.
 
         Column names are the field names, optionally prefixed with ``prefix``.
@@ -114,7 +120,7 @@ class DFlow:
 
     async def amap_column(
         self,
-        df: pd.DataFrame,
+        df: FrameT,
         *,
         prompt: str,
         output_column: str,
@@ -124,16 +130,17 @@ class DFlow:
         model: Model | str | None = None,
         concurrency: int | None = None,
         max_retries: int | None = None,
-    ) -> pd.DataFrame:
+    ) -> FrameT:
         """Async version of ``map_column``, for notebooks and other running event loops."""
+        frame = adapt(df)
         spec = self._spec(
             prompt, output_type, system_prompt, on_error, model, concurrency, max_retries
         )
-        return attach_column(df, output_column, await _run(df, spec))
+        return frame.with_columns(column_cells(output_column, await _run(frame, spec)))
 
     async def amap_columns(
         self,
-        df: pd.DataFrame,
+        df: FrameT,
         *,
         prompt: str,
         output_type: type[BaseModel],
@@ -143,8 +150,9 @@ class DFlow:
         concurrency: int | None = None,
         max_retries: int | None = None,
         prefix: str = "",
-    ) -> pd.DataFrame:
+    ) -> FrameT:
         """Async version of ``map_columns``, for notebooks and other running event loops."""
+        frame = adapt(df)
         if not (isinstance(output_type, type) and issubclass(output_type, BaseModel)):
             raise TypeError(
                 "map_columns needs output_type to be a pydantic BaseModel subclass; "
@@ -153,7 +161,7 @@ class DFlow:
         spec = self._spec(
             prompt, output_type, system_prompt, on_error, model, concurrency, max_retries
         )
-        return attach_fields(df, output_type, await _run(df, spec), prefix)
+        return frame.with_columns(field_cells(output_type, await _run(frame, spec), prefix))
 
     def _spec(
         self,
@@ -183,8 +191,8 @@ class DFlow:
         )
 
 
-async def _run(df: pd.DataFrame, spec: MapSpec) -> list[RowResult]:
-    results = await run_jobs(spec, build_jobs(df, spec.prompt))
+async def _run(frame: Frame, spec: MapSpec) -> list[RowResult]:
+    results = await run_jobs(spec, build_jobs(frame, spec.prompt))
     _warn_failures(results)
     return results
 
