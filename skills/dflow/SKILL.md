@@ -122,7 +122,9 @@ Calling `map_column` inside a running loop raises `RuntimeError` pointing to `am
   how many rows failed. Use this for large runs where a few failures are acceptable.
 - A setup mistake is raised with either setting, because it would fail every row: an output type
   the model does not support, a rejected API key, an unknown model name.
-- There is no retry or backoff on rate limits. Lower `concurrency` instead.
+- Rate-limit, overload, server and connection errors are retried with backoff, up to
+  `max_retries` times (default 3; set on `DFlow(...)` or per call; 0 turns it off). A row that
+  still fails is then handled by `on_error`.
 
 ## Decision models (TypeSafe Jev)
 

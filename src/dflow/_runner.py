@@ -1,9 +1,19 @@
 import asyncio
+import random
 from dataclasses import dataclass
 from typing import Any, Literal
 
 from pydantic_ai import Agent
-from pydantic_ai.exceptions import ModelAuthenticationError, ModelNotFoundError, UserError
+from pydantic_ai.exceptions import (
+    ModelAPIError,
+    ModelAuthenticationError,
+    ModelConnectionError,
+    ModelNotFoundError,
+    ModelRateLimitError,
+    ModelServerError,
+    ModelUnavailableError,
+    UserError,
+)
 from pydantic_ai.models import Model
 
 ErrorPolicy = Literal["raise", "null"]
@@ -12,6 +22,16 @@ ErrorPolicy = Literal["raise", "null"]
 # a wrong setup cannot turn into a column of empty cells. Quota and rate-limit errors are left
 # out on purpose: they can start mid-run, and raising then would discard the rows already paid for.
 SETUP_ERRORS = (UserError, ModelAuthenticationError, ModelNotFoundError, ImportError)
+
+# Errors a wait can fix. An exhausted quota is not one of them, so it is not retried.
+RETRYABLE_ERRORS = (
+    ModelRateLimitError,
+    ModelUnavailableError,
+    ModelServerError,
+    ModelConnectionError,
+)
+_BACKOFF_CAP_SECONDS = 30.0
+_RETRY_AFTER_CAP_SECONDS = 60.0
 
 # Pydantic AI's wording when a decision model (such as TypeSafe's Jev) is given a yes/no output
 # with no question. Its advice not to use a `system_prompt` is about its own parameter of that
@@ -33,6 +53,7 @@ class MapSpec:
     system_prompt: str | None
     output_type: Any
     concurrency: int
+    max_retries: int
     on_error: ErrorPolicy
 
 
@@ -65,13 +86,13 @@ async def run_jobs(spec: MapSpec, jobs: list[RowJob]) -> list[RowResult]:
     async def run_one(job: RowJob) -> RowResult:
         async with gate:
             try:
-                run = await agent.run(job.prompt)
+                value = await _answer(agent, job.prompt, spec.max_retries)
             except Exception as exc:
                 if spec.on_error == "null" and not isinstance(exc, SETUP_ERRORS):
                     return Failed(job.index, exc)
                 _annotate(exc, job)
                 raise
-        return Answered(job.index, run.output)
+        return Answered(job.index, value)
 
     first_error: Exception | None = None
     tasks: list[asyncio.Task[RowResult]] = []
@@ -86,6 +107,32 @@ async def run_jobs(spec: MapSpec, jobs: list[RowJob]) -> list[RowResult]:
         # catch it by its usual type.
         raise first_error
     return [task.result() for task in tasks]
+
+
+async def _answer(agent: Agent[None, Any], prompt: str, max_retries: int) -> Any:
+    """One row's answer, waiting and trying again while the provider is rate-limited or down.
+
+    The caller holds its concurrency slot while this waits, so a rate-limited run slows down
+    instead of sending the next row straight into the same limit.
+    """
+    attempt = 0
+    while True:
+        try:
+            return (await agent.run(prompt)).output
+        except RETRYABLE_ERRORS as exc:
+            if attempt >= max_retries:
+                if max_retries:
+                    exc.add_note(f"dflow: gave up after {max_retries} retries")
+                raise
+            await asyncio.sleep(_retry_delay(exc, attempt))
+            attempt += 1
+
+
+def _retry_delay(exc: ModelAPIError, attempt: int) -> float:
+    """The provider's own retry-after if it gave one, otherwise exponential backoff with jitter."""
+    if exc.retry_after is not None:
+        return min(max(exc.retry_after, 0.0), _RETRY_AFTER_CAP_SECONDS)
+    return min(2.0**attempt, _BACKOFF_CAP_SECONDS) * random.uniform(0.5, 1.0)
 
 
 def _annotate(exc: Exception, job: RowJob) -> None:
