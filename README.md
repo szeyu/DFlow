@@ -212,6 +212,32 @@ products = flow.map_column(
 - A row with an empty cell is sent as text alone.
 - Files are read one row at a time, so a large frame of photos is never all in memory.
 
+## PDFs and other documents
+
+`{column:document}` works like `{column:image}`, for PDFs. The cell can be a file path, a web
+address or the file's bytes.
+
+```python
+class Invoice(BaseModel):
+    number: int
+    customer: str
+    total: float
+
+
+invoices = pd.DataFrame({"file": ["invoices/1042.pdf", "invoices/1043.pdf"]})
+invoices = flow.map_columns(
+    invoices, prompt="Read this invoice: {file:document}", output_type=Invoice
+)
+```
+
+```text
+   number           customer  total
+0    1042  Northwind Traders  318.5
+1    1043   Blue Harbor Cafe   72.0
+```
+
+The model has to accept documents. A prompt can hold images and documents together.
+
 ## Looking things up on the web
 
 `web_search=True` lets the model search the web for each row, so it can fill in facts your

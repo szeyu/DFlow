@@ -5,7 +5,8 @@ Braces in a template follow three rules:
 - `{name}` or `{name:spec}` where `name` is a column is replaced by that row's value.
 - `{word}` that looks like a column name but is not one is an error, so a typo is caught before
   any model call.
-- `{name:image}` sends that row's image (a path, a URL or bytes) at that point in the prompt.
+- `{name:image}` and `{name:document}` send that row's file (a path, a URL or bytes) at that
+  point in the prompt.
 - Anything else in braces is literal text, so JSON can be written as it is. Doubling the braces
   (`{{...}}`) also means literal braces, as in `str.format`.
 """
@@ -14,13 +15,12 @@ import difflib
 from dataclasses import dataclass
 from typing import TypeVar
 
+from dflow._files import FILE_KINDS, Attachment, open_file
 from dflow._frames import Frame
-from dflow._images import Image, open_image
 from dflow._rows import Failed, RowJob
 
 # A brace group holding any of these is prose or JSON, never a column reference.
 _LITERAL_CHARS = frozenset("\"'{},\n")
-_IMAGE_SPEC = "image"
 
 
 @dataclass(frozen=True)
@@ -36,7 +36,7 @@ T = TypeVar("T")
 def build_jobs(frame: Frame, template: str, limit: int | None = None) -> list[RowJob | Failed]:
     """One job per row, or ValueError if the template names a column that does not exist.
 
-    A row whose cell cannot be used (a missing image file, a value its format spec rejects)
+    A row whose cell cannot be used (a missing file, a value its format spec rejects)
     comes back as `Failed`, so the caller's error policy decides what happens to it. `limit`
     stops after that many rows.
     """
@@ -52,25 +52,26 @@ def _job(row: int, parts: list[_Part], values: dict[str, list[object]]) -> RowJo
         pieces = [_render(part, values, row) for part in parts]
     except (OSError, TypeError, ValueError) as exc:
         return Failed(row, exc)
-    images = [piece for piece in pieces if isinstance(piece, Image)]
-    if not images:
+    if not any(isinstance(piece, Attachment) for piece in pieces):
         text = "".join(piece for piece in pieces if isinstance(piece, str))
         return RowJob(index=row, prompt=text, key=text)
     return RowJob(
         index=row,
         prompt=lambda: [p if isinstance(p, str) else p.load() for p in _merge_text(pieces)],
-        key="".join(p if isinstance(p, str) else f"<image {p.identity}>" for p in pieces),
+        key="".join(p if isinstance(p, str) else p.tag for p in pieces),
     )
 
 
-def _render(part: _Part, values: dict[str, list[object]], row: int) -> str | Image:
+def _render(part: _Part, values: dict[str, list[object]], row: int) -> str | Attachment:
     if isinstance(part, str):
         return part
     value = values[part.column][row]
     if value is None:
         # An empty cell goes into the prompt as empty text, not as the word 'nan' or 'None'.
         return ""
-    return open_image(value) if part.spec == _IMAGE_SPEC else format(value, part.spec)
+    if part.spec in FILE_KINDS:
+        return open_file(value, part.spec)  # type: ignore[arg-type]
+    return format(value, part.spec)
 
 
 def _parse(text: str, known: frozenset[str]) -> list[_Part]:

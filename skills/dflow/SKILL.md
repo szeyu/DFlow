@@ -53,6 +53,7 @@ out = flow.map_column(
   `prompt='Reply as {"label": "..."} for: {review}'`. To write a literal `{review}`, double the
   braces: `{{review}}`.
 - `{name:spec}` applies a format spec, e.g. `{price:.2f}`.
+- `{name:document}` does the same for a PDF (path, URL or bytes).
 - `{name:image}` sends that row's image at that point in the prompt. The cell can be a file
   path, an `https://` URL or bytes. The model must accept images (decision models do not). A
   missing file raises before any model call.
