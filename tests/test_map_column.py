@@ -6,7 +6,6 @@ from typing import Literal
 
 import pandas as pd
 import pytest
-from pydantic import BaseModel
 from pydantic_ai.exceptions import UserError
 from pydantic_ai.messages import (
     ModelMessage,
@@ -273,16 +272,40 @@ async def test_amap_column_works_inside_a_running_loop() -> None:
     assert out["x"].tolist() == ["A", "B"]
 
 
-async def test_sync_call_inside_a_running_loop_points_to_async_variant() -> None:
-    model, calls = counting_model()
-    df = pd.DataFrame({"review": ["a"]})
+async def test_sync_call_works_inside_a_running_loop_as_in_a_notebook() -> None:
+    df = pd.DataFrame({"review": ["a", "b"]})
+    flow = DFlow(model=text_model(str.upper))
 
-    with pytest.raises(RuntimeError, match=r"await flow\.amap_column"):
-        DFlow(model=model).map_column(df, prompt="{review}", output_column="x")
-    with pytest.raises(RuntimeError, match=r"await flow\.amap_columns"):
-        DFlow(model=model).map_columns(df, prompt="{review}", output_type=BaseModel)
+    out = flow.map_column(df, prompt="{review}", output_column="x")
+    estimate = flow.estimate(df, prompt="{review}")
 
-    assert calls == []
+    assert out["x"].tolist() == ["A", "B"]
+    assert estimate.sampled == 2
+    assert flow.usage.rows == 4
+
+
+async def test_sync_call_inside_a_running_loop_raises_the_row_error_with_its_note() -> None:
+    def refuse(prompt: str) -> str:
+        raise ValueError("model said no")
+
+    with pytest.raises(ValueError, match="model said no") as raised:
+        DFlow(model=text_model(refuse)).map_column(
+            pd.DataFrame({"review": ["a"]}), prompt="{review}", output_column="x"
+        )
+
+    assert any("row 0" in note for note in raised.value.__notes__)
+
+
+async def test_sync_call_inside_a_running_loop_warns_at_the_callers_line() -> None:
+    def refuse(prompt: str) -> str:
+        raise ValueError("model said no")
+
+    with pytest.warns(RuntimeWarning, match="1 of 1 rows failed") as caught:
+        DFlow(model=text_model(refuse)).map_column(
+            pd.DataFrame({"review": ["a"]}), prompt="{review}", output_column="x", on_error="null"
+        )
+
+    assert caught[0].filename == __file__
 
 
 def test_per_call_model_overrides_the_default() -> None:

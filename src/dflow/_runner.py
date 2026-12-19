@@ -1,9 +1,10 @@
 import asyncio
 import contextlib
+import contextvars
 import random
 import sys
 import warnings
-from collections.abc import Coroutine, Sequence
+from collections.abc import Coroutine, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -329,12 +330,30 @@ def _warn_failures(results: list[RowResult]) -> None:
 _INTERNAL = (str(Path(__file__).parent), str(Path(asyncio.__file__).parent))
 
 
+_CALLED_FROM: contextvars.ContextVar[tuple[str, int] | None] = contextvars.ContextVar(
+    "dflow_called_from", default=None
+)
+
+
+@contextlib.contextmanager
+def called_from(filename: str, line: int) -> Iterator[None]:
+    """Name the caller's line for a call that runs on another thread, where the stack no longer
+    leads back to it."""
+    token = _CALLED_FROM.set((filename, line))
+    try:
+        yield
+    finally:
+        _CALLED_FROM.reset(token)
+
+
 def _caller() -> tuple[str, int]:
     """The file and line of the code that called DFlow, past DFlow's and asyncio's own frames.
 
     A fixed stack depth cannot find it: the sync methods run through asyncio and the async
     ones do not.
     """
+    if (known := _CALLED_FROM.get()) is not None:
+        return known
     frame = sys._getframe(1)
     while frame.f_back is not None and frame.f_code.co_filename.startswith(_INTERNAL):
         frame = frame.f_back
