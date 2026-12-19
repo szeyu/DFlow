@@ -15,9 +15,9 @@ class RowJob:
     index: int
     """Row position in the DataFrame, not its index label, so duplicate labels are safe."""
     prompt: str | Callable[[], Sequence[UserContent]]
-    """The text to send, or a function that builds text and images when the row is sent."""
+    """The text to send, or a function that builds text and files when the row is sent."""
     key: str
-    """The question as text, with each image named by its identity. Two jobs with the same key
+    """The question as text, with each file named by its identity. Two jobs with the same key
     ask the same thing."""
 
 
