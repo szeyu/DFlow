@@ -45,7 +45,10 @@ out = flow.map_column(
 ```
 
 - `{placeholders}` in `prompt` are column names. There is no `input_columns` argument.
-- Write a literal brace as `{{` or `}}` (it is `str.format` syntax), e.g. JSON in a prompt.
+- Braces that do not hold a column name are literal text, so JSON in a prompt needs no escaping:
+  `prompt='Reply as {"label": "..."} for: {review}'`. To write a literal `{review}`, double the
+  braces: `{{review}}`.
+- `{name:spec}` applies a format spec, e.g. `{price:.2f}`.
 - A placeholder that is not a column raises `ValueError` before any model call.
 - `df` is the only positional argument; everything else is keyword-only.
 - It returns a new DataFrame. The input is not modified; index and row order are kept.
@@ -222,7 +225,7 @@ out = DFlow(model=FunctionModel(respond)).map_column(df, prompt="{review}", outp
 - Using `input_columns=` or `prompt_template=`: these do not exist; use `prompt=`.
 - A model string without a provider prefix (`"gpt-6-luna"`): always `provider:model`.
 - Installing bare `dflow` and expecting `openai:` models to work: install the extra.
-- Unescaped braces in a prompt that contains JSON: double them.
+- Doubling the braces around JSON in a prompt: not needed, though it still works.
 - Calling sync methods in a notebook: use `await flow.amap_column(...)`.
 - `map_columns` with a non-pydantic `output_type`: raises `TypeError`; use `map_column`.
 - Asking a `typesafe:` model for free text (the default `str`, or a model with a `str` field):

@@ -9,7 +9,7 @@ from pydantic_ai.models import Model
 
 from dflow._models import resolve_model
 from dflow._outputs import attach_column, attach_fields
-from dflow._prompts import build_jobs, placeholders
+from dflow._prompts import build_jobs
 from dflow._runner import ErrorPolicy, Failed, MapSpec, RowResult, run_jobs
 
 
@@ -50,7 +50,8 @@ class DFlow:
     ) -> pd.DataFrame:
         """Return a copy of ``df`` with ``output_column`` filled by one model call per row.
 
-        ``prompt`` is a ``str.format`` template whose ``{placeholders}`` name columns of ``df``.
+        ``prompt`` is a template whose ``{placeholders}`` name columns of ``df``. Other text in
+        braces, such as JSON, is kept as written.
         ``output_type`` is anything Pydantic AI accepts as an output type (``str``,
         ``Literal[...]``, ``int``, a pydantic model, ...). ``on_error="null"`` leaves a failed
         row's cell empty; a mistake in the setup (unsupported output type, rejected key, unknown
@@ -163,8 +164,7 @@ class DFlow:
 
 
 async def _run(df: pd.DataFrame, spec: MapSpec) -> list[RowResult]:
-    names = placeholders(spec.prompt, df.columns)
-    results = await run_jobs(spec, build_jobs(df, spec.prompt, names))
+    results = await run_jobs(spec, build_jobs(df, spec.prompt))
     _warn_failures(results)
     return results
 
