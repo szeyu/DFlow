@@ -19,6 +19,7 @@ from pydantic_ai.exceptions import (
 from pydantic_ai.models import Model
 
 from dflow._cache import MISS, AnswerCache
+from dflow._progress import open_progress
 
 ErrorPolicy = Literal["raise", "null"]
 
@@ -60,6 +61,7 @@ class MapSpec:
     max_retries: int
     on_error: ErrorPolicy
     cache: Path | None
+    progress: bool
 
 
 @dataclass(frozen=True)
@@ -91,6 +93,7 @@ async def run_jobs(spec: MapSpec, jobs: list[RowJob]) -> list[RowResult]:
     agent = Agent(spec.model, output_type=spec.output_type, instructions=spec.system_prompt)
     gate = asyncio.Semaphore(spec.concurrency)
     cache = _open_cache(spec)
+    progress = open_progress(len(jobs), spec.progress)
 
     async def run_one(job: RowJob) -> RowResult:
         if cache is not None and (stored := cache.lookup(job.prompt)) is not MISS:
@@ -107,13 +110,20 @@ async def run_jobs(spec: MapSpec, jobs: list[RowJob]) -> list[RowResult]:
             cache.store(job.prompt, run.output)
         return Answered(job.index, run.output, run.usage.input_tokens, run.usage.output_tokens)
 
+    async def run_and_count(job: RowJob) -> RowResult:
+        result = await run_one(job)
+        progress.advance()
+        return result
+
     first_error: Exception | None = None
     tasks: list[asyncio.Task[RowResult]] = []
     try:
         async with asyncio.TaskGroup() as group:
-            tasks = [group.create_task(run_one(job)) for job in jobs]
+            tasks = [group.create_task(run_and_count(job)) for job in jobs]
     except* Exception as failures:
         first_error = failures.exceptions[0]
+    finally:
+        progress.close()
     if first_error is not None:
         # TaskGroup cancels the remaining rows and wraps errors in a group; re-raise the
         # provider's own exception (outside the handler, keeping its cause) so callers can

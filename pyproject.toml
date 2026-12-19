@@ -36,6 +36,7 @@ dev = [
     "ruff>=0.8",
     "python-dotenv>=1",
     "polars>=1",
+    "tqdm>=4.70.2",
 ]
 
 [build-system]
