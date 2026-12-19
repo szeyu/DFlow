@@ -1,0 +1,50 @@
+name: Bug report
+description: Something DFlow did wrong or did not do
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you ran, what you expected, and what you got instead.
+    validations:
+      required: true
+  - type: textarea
+    id: code
+    attributes:
+      label: Code to reproduce it
+      description: >
+        The smallest example that shows the problem. A three-row DataFrame is enough. If it
+        also happens with model="test", say so: that means no API key is needed to reproduce it.
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: error
+    attributes:
+      label: Error message
+      description: The full traceback, including the lines that start with "dflow:". Remove any API keys.
+      render: text
+  - type: input
+    id: model
+    attributes:
+      label: Model
+      description: The model string you passed.
+      placeholder: "anthropic:claude-haiku-5-5"
+  - type: dropdown
+    id: frame
+    attributes:
+      label: DataFrame library
+      options:
+        - pandas
+        - polars
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: 'Output of: python -c "import importlib.metadata as m, sys; print(sys.version.split()[0], m.version(''dflow-llm''), m.version(''pydantic-ai-slim''))"'
+      placeholder: "3.14.0 0.2.0 2.82.0"
+    validations:
+      required: true

@@ -1,0 +1,23 @@
+name: Feature request
+description: Something you would like DFlow to do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: task
+    attributes:
+      label: What are you trying to do
+      description: The data you have and the result you want. A real example helps more than a general description.
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: How you do it today
+      description: The code you write now, or why it cannot be done.
+      render: python
+  - type: textarea
+    id: wish
+    attributes:
+      label: What you would like to write
+      description: Optional. The call you wish existed.
+      render: python
