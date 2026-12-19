@@ -1,7 +1,24 @@
-# DFlow
+<h1 align="center">DFlow</h1>
 
-Add LLM-generated columns to a pandas DataFrame: one model call per row, from a prompt template
-that names other columns, with answers checked against the types you ask for.
+<p align="center">
+  LLM-generated columns for your DataFrame.<br>
+  One model call per row, with every answer checked against the type you ask for.
+</p>
+
+<p align="center">
+  <a href="https://pypi.org/project/dflow-llm/"><img src="https://img.shields.io/pypi/v/dflow-llm" alt="PyPI version"></a>
+  <a href="https://pypi.org/project/dflow-llm/"><img src="https://img.shields.io/pypi/pyversions/dflow-llm" alt="Python versions"></a>
+  <a href="https://github.com/szeyu/DFlow/actions/workflows/ci.yml"><img src="https://github.com/szeyu/DFlow/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/szeyu/DFlow/blob/main/LICENSE"><img src="https://img.shields.io/pypi/l/dflow-llm" alt="License"></a>
+</p>
+
+```bash
+pip install "dflow-llm[all]"
+```
+
+## Example
+
+Describe the columns you want as a pydantic model, and DFlow fills them in from each row's text.
 
 ```python
 from typing import Literal
@@ -37,7 +54,7 @@ flow = DFlow(model="typesafe:jev-latest")
 df = flow.map_columns(df, prompt="{review}", output_type=ReviewFacts)
 ```
 
-Result:
+The result:
 
 | review | complaint | sentiment | anger | topics |
 |---|---|---|---|---|
@@ -45,42 +62,41 @@ Result:
 | Chair arrived broken and support never replied. | True | negative | 0.88 | [delivery, support, furniture] |
 | I live in Malaysia. | False | neutral | 0.06 | [] |
 
-One call per row filled four typed columns. Change the model string to
-`anthropic:claude-haiku-5-5` or `openai:gpt-6-luna` and the same code runs on a different
-provider.
+That was one call per row for four typed columns. To use another provider, change the model
+string to `anthropic:claude-haiku-5-5` or `openai:gpt-6-luna` and leave the rest as it is.
 
-## What it saves you from writing
+## Why use it
 
-Labelling, extracting or summarising rows with an LLM usually means writing the same loop each
-time. DFlow covers these parts:
+Labelling, extracting or summarising rows with an LLM usually means rewriting the same loop.
+DFlow handles the parts of that loop that are easy to get wrong:
 
-- Formatting a prompt per row, and failing before any paid call if the template names a column
-  that does not exist.
-- Calling the provider. Model calls go through [Pydantic AI](https://pydantic.dev/docs/ai/), so
-  any model it supports works from a model string.
-- Running rows concurrently with a cap, and putting answers back in the right rows.
-- Validating each answer against a type, and asking the model again when it does not fit.
-- Deciding what happens when a row fails.
+- Write `{review}` in a prompt and each row's value is filled in. A placeholder that names a
+  missing column fails before any paid call.
+- Model calls go through [Pydantic AI](https://pydantic.dev/docs/ai/), so OpenAI, Anthropic,
+  Gemini, OpenRouter, Ollama and others work from a model string.
+- Each answer is validated against the type you ask for, and the model is asked again when it
+  does not fit.
+- Rows run in parallel up to a cap, and answers land in the right rows.
+- When a row fails you choose: stop there, or leave the cell empty and carry on.
 
 ## Install
 
-Install the extra for the provider you use. The bare package installs no provider SDK.
+`dflow-llm[all]` installs every supported provider. To install only one, pick its extra. A
+plain `pip install dflow-llm` installs no provider SDK.
 
 | You use | Install |
 |---|---|
+| Every provider | `pip install "dflow-llm[all]"` |
 | OpenAI (`openai:`) | `pip install "dflow-llm[openai]"` |
 | Anthropic (`anthropic:`) | `pip install "dflow-llm[anthropic]"` |
 | Google Gemini (`google:`) | `pip install "dflow-llm[google]"` |
 | OpenRouter (`openrouter:`) | `pip install "dflow-llm[openrouter]"` |
 | Ollama (`ollama:`) | `pip install "dflow-llm[openai]"` |
 | TypeSafe Jev (`typesafe:`) | `pip install "dflow-llm[typesafe]"` |
-| All of the above | `pip install "dflow-llm[all]"` |
 
-The package is published as `dflow-llm` and imported as `dflow`. With uv, use
-`uv add "dflow-llm[openai]"`. If the SDK for a model is missing, DFlow raises an `ImportError`
-that names the extra to install.
-
-Requires Python 3.11 or newer.
+The package is published as `dflow-llm` and imported as `dflow`. It needs Python 3.11 or newer.
+With uv, use `uv add "dflow-llm[all]"`. If a model's SDK is missing, the error names the extra
+to install.
 
 ## Quickstart
 
@@ -101,19 +117,30 @@ df = flow.map_column(
 print(df)
 ```
 
-- `{review}` refers to the `review` column. Any column can be used, several at once.
-  A placeholder that is not a column raises `ValueError` before any model call.
-  Write literal braces as `{{` and `}}`.
-- `map_column` returns a new DataFrame. The input is not changed; index and row order are kept.
+Output (the wording depends on the model):
+
+| review | sentiment |
+|---|---|
+| The food was amazing! | The sentiment of this review is positive, expressing strong satisfaction with the food. |
+| Service was slow. | The sentiment of this review is negative, as it expresses dissatisfaction with the service being slow. |
+| I live in Malaysia. | I don't see a review in your message. Could you paste the text? ... |
+
+A few things to know:
+
+- `{review}` refers to the `review` column. You can use any column, and several in one prompt.
+- A placeholder that is not a column raises `ValueError` before any model call. Write literal
+  braces as `{{` and `}}`.
+- `map_column` returns a new DataFrame and leaves the input unchanged. Index and row order are
+  kept.
 - An empty cell goes into the prompt as empty text.
-- `system_prompt="..."` sets instructions for every row; `model=` on a call overrides the
+- `system_prompt="..."` sets instructions for every row, and `model=` on a call overrides the
   default for that call.
 
 ## Typed output
 
-Without a type, a model answers a sentiment question with "Positive.", "Negative." or a whole
-sentence. `output_type` fixes the answer to what you asked for: it is validated, and the model
-is asked again if it does not fit.
+Free text is hard to use as data. In the output above, each answer is a full sentence, and the
+third row got a question back in place of an answer. With `output_type`, every cell is one of the
+values you listed. The answer is validated, and the model is asked again if it does not fit.
 
 ```python
 from typing import Literal
@@ -126,13 +153,21 @@ df = flow.map_column(
 )
 ```
 
+Output:
+
+| review | sentiment |
+|---|---|
+| The food was amazing! | positive |
+| Service was slow. | negative |
+| I live in Malaysia. | neutral |
+
 `output_type` takes anything Pydantic AI accepts as an output type. `int`, `float` and `bool`
 give numeric and boolean columns.
 
 ## Several columns from one call
 
-`map_column` adds one column and you name it. `map_columns` takes a pydantic model and adds one
-column per field, from a single call per row, as in the example at the top.
+`map_column` adds one column, which you name. `map_columns` takes a pydantic model and adds one
+column per field from a single call per row, as in the example at the top.
 
 ```python
 from pydantic import BaseModel, Field
@@ -145,21 +180,77 @@ class Extracted(BaseModel):
 
 df = pd.DataFrame({"review": ["The desk lamp is bright and sturdy, five stars."]})
 df = flow.map_columns(df, prompt="Extract facts from: {review}", output_type=Extracted)
-# columns: review, product, stars
 ```
+
+Output:
+
+| review | product | stars |
+|---|---|---|
+| The desk lamp is bright and sturdy, five stars. | desk lamp | 5 |
 
 Pass `prefix="facts_"` to name the new columns `facts_product`, and so on.
 
 ## Chaining with `pipe`
 
-The DataFrame is the first argument, so steps chain with `DataFrame.pipe`. A later prompt can use
-a column an earlier step created, and each step can use its own model.
+The DataFrame is the first argument, so steps chain with `DataFrame.pipe`. A later prompt can
+use a column that an earlier step created, and each step can use its own model.
 
 ```python
 df = df.pipe(
     flow.map_column, prompt="Summarise in one sentence: {review}", output_column="summary"
 ).pipe(flow.map_column, prompt="Translate to French: {summary}", output_column="summary_fr")
 ```
+
+Output:
+
+| review | summary | summary_fr |
+|---|---|---|
+| The desk lamp is bright and sturdy, five stars. | The reviewer gives the desk lamp five stars, praising it as bright and sturdy. | Le critique attribue à la lampe de bureau cinq étoiles, la louant pour sa luminosité et sa solidité. |
+
+## Decision models
+
+TypeSafe's Jev is a decision model. It answers typed questions about a text and writes no text
+of its own, which suits label, yes/no and score columns. For summaries or anything else that
+needs free text, use a general model. Both kinds can be steps in the same chain.
+
+| `output_type` | Jev answers with |
+|---|---|
+| `Literal[...]` or an `Enum` of two or more options | One of the options |
+| `bool` | Yes or no |
+| `float` bounded with `ge=0, le=1` | The probability of yes |
+| `list[Literal[...]]` | Every option that applies |
+| A pydantic model of the above | One column per field |
+| `str`, `int`, or a model with a text field | Not supported; raised before anything is sent |
+
+Put the text to judge in `prompt` and the question in `system_prompt`, or in each field's
+description when you use `map_columns`:
+
+```python
+reviews = pd.DataFrame(
+    {"review": ["The food was amazing!", "Service was slow.", "I live in Malaysia."]}
+)
+
+jev = DFlow(model="typesafe:jev-latest")
+df = jev.map_column(
+    reviews,
+    prompt="{review}",
+    output_column="complaint",
+    output_type=bool,
+    system_prompt="Is the customer complaining?",
+)
+```
+
+Output:
+
+| review | complaint |
+|---|---|
+| The food was amazing! | False |
+| Service was slow. | True |
+| I live in Malaysia. | False |
+
+A `bool` column needs its question in `system_prompt`. With the question only in `prompt`, Jev
+has nothing to answer and the call raises. A `Literal` column works either way, because its
+options say what is being asked.
 
 ## Concurrency
 
@@ -171,7 +262,8 @@ flow = DFlow(model="openai:gpt-6-luna", concurrency=4)
 df = flow.map_column(df, prompt="Summarise: {review}", output_column="summary", concurrency=2)
 ```
 
-This caps simultaneous calls, not calls per minute. Lower it if your provider rate-limits you.
+The cap is on simultaneous calls. It does not limit calls per minute, so lower it if your
+provider rate-limits you.
 
 ## When a row fails
 
@@ -183,8 +275,9 @@ This caps simultaneous calls, not calls per minute. Lower it if your provider ra
 df = flow.map_column(df, prompt="{review}", output_column="summary", on_error="null")
 ```
 
-A mistake in the setup is raised with either setting, because it would fail every row the same
-way: an output type the model does not support, a rejected API key, an unknown model name.
+A setup mistake is raised with either setting, because it would fail every row the same way.
+That covers an output type the model does not support, a rejected API key and an unknown model
+name.
 
 ## Notebooks
 
@@ -217,42 +310,9 @@ To pass a key in code instead of the environment, key it by the model-string pre
 
 Pydantic AI prints a startup banner in the terminal. Set `PYDANTIC_AI_NO_BANNER=1` to hide it.
 
-## Decision models
-
-TypeSafe's Jev is a decision model: it answers typed questions about a text and does not write
-text. It suits label, yes/no and score columns. Use a general model for summaries or anything
-else that needs free text; both can be steps in the same chain.
-
-| `output_type` | Jev answers with |
-|---|---|
-| `Literal[...]` or an `Enum` of two or more options | One of the options |
-| `bool` | Yes or no |
-| `float` bounded with `ge=0, le=1` | The probability of yes |
-| `list[Literal[...]]` | Every option that applies |
-| A pydantic model of the above | One column per field |
-| `str`, `int`, or a model with a text field | Not supported; raised before anything is sent |
-
-Put the text to judge in `prompt` and the question in `system_prompt`, or in each field's
-description when you use `map_columns`:
-
-```python
-jev = DFlow(model="typesafe:jev-latest")
-df = jev.map_column(
-    df,
-    prompt="{review}",
-    output_column="complaint",
-    output_type=bool,
-    system_prompt="Is the customer complaining?",
-)
-```
-
-A `bool` column needs the question in `system_prompt`; with the question only in `prompt`, Jev
-has nothing to answer and the call raises. A `Literal` column works either way, because its
-options say what is being asked.
-
 ## Testing your own code offline
 
-Use Pydantic AI's test models as the model; no key or network needed:
+Pass one of Pydantic AI's test models as the model. No key or network is needed:
 
 ```python
 from pydantic_ai.messages import ModelResponse, TextPart
@@ -270,20 +330,22 @@ df = DFlow(model=FunctionModel(respond)).map_column(df, prompt="{review}", outpu
 
 ## Coding agent skill
 
-This repository ships an agent skill that teaches a coding agent, such as Claude Code,
-to write correct DFlow calls. Install it into your project with:
+DFlow comes with an agent skill that teaches a coding agent, such as Claude Code, to write
+correct DFlow calls. Install it into your project with:
 
 ```bash
 npx skills add szeyu/DFlow
 ```
 
-Add `-g` to install it for all your projects. The skill covers extras, model strings, typed and
-multi-column output, decision models, chaining, notebooks, error handling and common mistakes.
-Its source is in [`skills/dflow/`](https://github.com/szeyu/DFlow/tree/main/skills/dflow), with runnable examples.
+Add `-g` to install it for all your projects. The skill covers installation, model strings,
+typed and multi-column output, decision models, chaining, notebooks and error handling. Its
+source and runnable examples are in
+[`skills/dflow/`](https://github.com/szeyu/DFlow/tree/main/skills/dflow).
 
 ## Contributing
 
-See [CONTRIBUTING.md](https://github.com/szeyu/DFlow/blob/main/CONTRIBUTING.md) for the development setup and how releases are made.
+See [CONTRIBUTING.md](https://github.com/szeyu/DFlow/blob/main/CONTRIBUTING.md) for the
+development setup and how releases are made.
 
 ## License
 
