@@ -25,6 +25,8 @@ example model="openai:gpt-6-luna":
     DFLOW_MODEL={{model}} uv run --all-extras skills/dflow/examples/typed_labels.py
     DFLOW_MODEL={{model}} uv run --all-extras skills/dflow/examples/multi_column.py
     DFLOW_MODEL={{model}} uv run --all-extras skills/dflow/examples/decision_model.py
+    DFLOW_MODEL={{model}} uv run --all-extras skills/dflow/examples/polars_frame.py
+    DFLOW_MODEL={{model}} uv run --all-extras skills/dflow/examples/resume_long_run.py
 
 # One small real model call. Needs a key in the environment or .env; DFLOW_LIVE_MODEL picks the model.
 smoke:

@@ -298,6 +298,24 @@ df = flow.map_column(df, prompt="Summarise: {review}", output_column="summary", 
 `max_retries=0` turns retrying off. A row that still fails after the last retry is handled by
 `on_error`. An exhausted quota is not retried, because waiting does not fix it.
 
+## Resuming a long run
+
+Give DFlow a file to keep answers in. Each answer is written to it as soon as it arrives, so if
+a run stops halfway (an error, a closed laptop, Ctrl-C) you run the same code again and only
+the missing rows are sent to the model.
+
+```python
+flow = DFlow(model="openai:gpt-6-luna", cache="answers.jsonl")
+df = flow.map_column(df, prompt="Summarise: {review}", output_column="summary")
+```
+
+A stored answer is reused only when the model, the system prompt, the output type and the
+filled-in prompt are all the same. Change any of them and that row is asked again. Rows that
+failed are never stored. To start fresh, delete the file.
+
+The file holds the model's answers as plain text, so keep it out of version control if your
+data is private.
+
 ## When a row fails
 
 - `on_error="raise"` (default): the first failure is raised with a note giving the row position,

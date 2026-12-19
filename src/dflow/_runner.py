@@ -1,6 +1,7 @@
 import asyncio
 import random
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal
 
 from pydantic_ai import Agent
@@ -15,6 +16,8 @@ from pydantic_ai.exceptions import (
     UserError,
 )
 from pydantic_ai.models import Model
+
+from dflow._cache import MISS, AnswerCache
 
 ErrorPolicy = Literal["raise", "null"]
 
@@ -55,6 +58,7 @@ class MapSpec:
     concurrency: int
     max_retries: int
     on_error: ErrorPolicy
+    cache: Path | None
 
 
 @dataclass(frozen=True)
@@ -82,8 +86,11 @@ RowResult = Answered | Failed
 async def run_jobs(spec: MapSpec, jobs: list[RowJob]) -> list[RowResult]:
     agent = Agent(spec.model, output_type=spec.output_type, instructions=spec.system_prompt)
     gate = asyncio.Semaphore(spec.concurrency)
+    cache = _open_cache(spec)
 
     async def run_one(job: RowJob) -> RowResult:
+        if cache is not None and (stored := cache.lookup(job.prompt)) is not MISS:
+            return Answered(job.index, stored)
         async with gate:
             try:
                 value = await _answer(agent, job.prompt, spec.max_retries)
@@ -92,6 +99,8 @@ async def run_jobs(spec: MapSpec, jobs: list[RowJob]) -> list[RowResult]:
                     return Failed(job.index, exc)
                 _annotate(exc, job)
                 raise
+        if cache is not None:
+            cache.store(job.prompt, value)
         return Answered(job.index, value)
 
     first_error: Exception | None = None
@@ -107,6 +116,17 @@ async def run_jobs(spec: MapSpec, jobs: list[RowJob]) -> list[RowResult]:
         # catch it by its usual type.
         raise first_error
     return [task.result() for task in tasks]
+
+
+def _open_cache(spec: MapSpec) -> AnswerCache | None:
+    if spec.cache is None:
+        return None
+    return AnswerCache(
+        spec.cache,
+        model_id=spec.model.model_id,
+        system_prompt=spec.system_prompt,
+        output_type=spec.output_type,
+    )
 
 
 async def _answer(agent: Agent[None, Any], prompt: str, max_retries: int) -> Any:
