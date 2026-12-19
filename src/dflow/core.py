@@ -8,7 +8,7 @@ import functools
 import os
 import sys
 import threading
-from collections.abc import Callable, Coroutine, Mapping
+from collections.abc import Callable, Coroutine, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Concatenate, ParamSpec, TypeVar
 
@@ -29,7 +29,7 @@ from dflow._runner import (
     check_token_budget,
     run_jobs,
 )
-from dflow._score import Score, same
+from dflow._score import Comparison, ModelResult, Score, same
 from dflow._usage import Estimate, Meter, Usage
 
 if TYPE_CHECKING:
@@ -427,11 +427,54 @@ class DFlow:
             misses=adapt(scored.with_columns(answers)).keep([not match for match in matches]),
         )
 
+    async def acompare(
+        self,
+        df: Any,
+        *,
+        prompt: str,
+        expected: str,
+        models: Sequence[Model | str],
+        output_type: Any = str,
+        system_prompt: str | None = None,
+        on_error: ErrorPolicy = "raise",
+        concurrency: int | None = None,
+        max_retries: int | None = None,
+        progress: bool | None = None,
+        examples: Any = None,
+    ) -> Comparison:
+        """Score the same labelled rows on several models, to see which is good enough.
+
+        Each model is scored as ``score`` would, one after another. The result prints as a
+        table of matches and cost per model, and ``comparison.results`` holds each model's
+        ``Score`` and ``Usage``. Every model is paid for. ``compare`` is the blocking form.
+        """
+        if not models:
+            raise ValueError("models needs at least one model to compare")
+        results: list[ModelResult] = []
+        for model in models:
+            score = await self.ascore(
+                df,
+                prompt=prompt,
+                expected=expected,
+                output_type=output_type,
+                system_prompt=system_prompt,
+                on_error=on_error,
+                model=model,
+                concurrency=concurrency,
+                max_retries=max_retries,
+                progress=progress,
+                examples=examples,
+            )
+            name = model if isinstance(model, str) else model.model_id
+            results.append(ModelResult(name, score, self.last_run))
+        return Comparison(results)
+
     map_column = _blocking(amap_column)
     map_columns = _blocking(amap_columns)
     filter = _blocking(afilter)
     estimate = _blocking(aestimate)
     score = _blocking(ascore)
+    compare = _blocking(acompare)
 
     def preview(self, df: Any, *, prompt: str, n: int = 3) -> list[str]:
         """The prompts the first ``n`` rows would send, without calling a model.

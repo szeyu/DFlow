@@ -48,7 +48,7 @@ class Usage:
             if count
         ]
         detail = f" ({', '.join(asides)})" if asides else ""
-        cost = "" if self.cost is None else f", about ${_dollars(self.cost)}"
+        cost = "" if self.cost is None else f", about ${dollars(self.cost)}"
         return (
             f"{self.rows:,} {'row' if self.rows == 1 else 'rows'}{detail}: "
             f"{self.input_tokens:,} input tokens, "
@@ -75,7 +75,7 @@ def _add_costs(a: Decimal | None, b: Decimal | None) -> Decimal | None:
     return a + b
 
 
-def _dollars(cost: Decimal) -> str:
+def dollars(cost: Decimal) -> str:
     """Cents for amounts from a cent up, otherwise two significant digits."""
     if cost >= Decimal("0.01") or cost <= 0:
         return f"{cost:,.2f}"
@@ -140,7 +140,7 @@ class Estimate:
         )
 
     def __str__(self) -> str:
-        cost = "" if self.cost is None else f", about ${_dollars(self.cost)}"
+        cost = "" if self.cost is None else f", about ${dollars(self.cost)}"
         return (
             f"{self.rows:,} {'row' if self.rows == 1 else 'rows'}: about "
             f"{self.input_tokens:,} input tokens, {self.output_tokens:,} output tokens{cost} "

@@ -215,6 +215,40 @@ model, and the change is measured.
   Free text will rarely match word for word.
 - Keep the expected column out of the prompt.
 
+## Comparing models
+
+`compare` scores the same labelled rows on several models, so you can pick the cheapest one
+that is good enough.
+
+```python
+print(
+    flow.compare(
+        labelled,
+        prompt="Should this support ticket be escalated? {ticket}",
+        expected="label",
+        output_type=Literal["escalate", "normal"],
+        models=[
+            "anthropic:claude-haiku-5-5",
+            "anthropic:claude-sonnet-5-5",
+            "openai:gpt-6-luna",
+            "typesafe:jev-latest",
+        ],
+    )
+)
+```
+
+```text
+model                        match          cost
+anthropic:claude-haiku-5-5   8 of 10 (80%)  $0.00029
+anthropic:claude-sonnet-5-5  7 of 10 (70%)  $0.0087
+openai:gpt-6-luna            6 of 10 (60%)  $0.00035
+typesafe:jev-latest          9 of 10 (90%)  $0.00013
+```
+
+That is a real run on ten rows, which is too few to rank models by: one row is ten points.
+Use a few dozen labelled rows before deciding. Every model in the list is paid for, and
+`comparison.results` holds each model's `Score` and `Usage`.
+
 ## Teaching by example
 
 When rewording the prompt is not enough, show the model a few rows you answered yourself.

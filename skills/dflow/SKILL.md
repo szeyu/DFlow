@@ -140,6 +140,8 @@ out = await flow.amap_columns(df, prompt="Extract: {review}", output_type=Review
   already have the right answer in the `expected` column and returns a `Score`: `matched`, `rows`,
   `accuracy`, and `misses` (a frame of the wrong rows with the model's `answer`). Use it to compare
   prompts or models. For labels, yes/no and numbers, not free text.
+- `flow.compare(df, prompt=..., expected="label", models=[...])` scores the same rows on each
+  model and prints a table of matches and cost; `.results` has each model's `Score` and `Usage`.
 - `examples=labelled_df` on `map_column`, `map_columns` and `score` shows the model worked
   examples: the prompt's columns plus the answer column (`output_column`, the field columns, or
   `expected`). A handful is enough; they are sent with every row, including any images or documents
