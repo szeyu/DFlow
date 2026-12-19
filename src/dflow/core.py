@@ -29,6 +29,9 @@ if TYPE_CHECKING:
 FrameT = TypeVar("FrameT", "pd.DataFrame", "pl.DataFrame")
 P = ParamSpec("P")
 
+# What web_search=True allows one row. Each search is billed and adds thousands of input tokens.
+_DEFAULT_SEARCHES = 3
+
 
 def _blocking(
     method: Callable[Concatenate["DFlow", FrameT, P], Coroutine[Any, Any, FrameT]],
@@ -115,6 +118,8 @@ class DFlow:
         concurrency: int | None = None,
         max_retries: int | None = None,
         progress: bool | None = None,
+        web_search: bool | int = False,
+        web_fetch: bool = False,
     ) -> FrameT:
         """Return a copy of ``df`` with ``output_column`` filled by one model call per row.
 
@@ -124,6 +129,10 @@ class DFlow:
         ``Literal[...]``, ``int``, a pydantic model, ...). ``on_error="null"`` leaves a failed
         row's cell empty; a mistake in the setup (unsupported output type, rejected key, unknown
         model) is raised either way.
+
+        ``web_search=True`` lets the model search the web for each row, up to three times; a
+        number sets a different limit. ``web_fetch=True`` lets it open pages, such as a link
+        held in a column. Both use the provider's own tools, so the model has to support them.
 
         ``map_column`` is the blocking form. Inside a running event loop, such as a Jupyter
         notebook, use ``await flow.amap_column(...)``.
@@ -137,6 +146,8 @@ class DFlow:
             concurrency=concurrency,
             max_retries=max_retries,
             progress=progress,
+            web_search=web_search,
+            web_fetch=web_fetch,
         )
         return frame.with_columns(column_cells(output_column, await self._run(frame, prompt, spec)))
 
@@ -152,6 +163,8 @@ class DFlow:
         concurrency: int | None = None,
         max_retries: int | None = None,
         progress: bool | None = None,
+        web_search: bool | int = False,
+        web_fetch: bool = False,
         prefix: str = "",
     ) -> FrameT:
         """Return a copy of ``df`` with one new column per field of the pydantic ``output_type``.
@@ -176,6 +189,8 @@ class DFlow:
             concurrency=concurrency,
             max_retries=max_retries,
             progress=progress,
+            web_search=web_search,
+            web_fetch=web_fetch,
         )
         return frame.with_columns(
             field_cells(output_type, await self._run(frame, prompt, spec), prefix)
@@ -194,6 +209,8 @@ class DFlow:
         concurrency: int | None,
         max_retries: int | None,
         progress: bool | None,
+        web_search: bool | int,
+        web_fetch: bool,
     ) -> MapSpec:
         """One call's settings, with this instance's defaults filled in. MapSpec checks them."""
         return MapSpec(
@@ -207,6 +224,8 @@ class DFlow:
             token_budget=self.token_budget,
             tokens_spent=self.usage.input_tokens + self.usage.output_tokens,
             progress=progress if progress is not None else self.progress,
+            web_searches=_DEFAULT_SEARCHES if web_search is True else int(web_search),
+            web_fetch=web_fetch,
         )
 
     async def _run(self, frame: Frame, prompt: str, spec: MapSpec) -> list[RowResult]:

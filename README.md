@@ -194,6 +194,49 @@ products = flow.map_column(
 - A row with an empty cell is sent as text alone.
 - Files are read one row at a time, so a large frame of photos is never all in memory.
 
+## Looking things up on the web
+
+`web_search=True` lets the model search the web for each row, so it can fill in facts your
+DataFrame does not have.
+
+```python
+class Company(BaseModel):
+    website: str = Field(description="The official website, as a bare domain like example.com")
+    founded: int = Field(description="The year it was founded")
+    kind: Literal["software", "hardware", "food", "retail", "other"]
+
+
+companies = pd.DataFrame({"company": ["Pydantic", "Raspberry Pi"]})
+companies = flow.map_columns(
+    companies, prompt="Look up this company: {company}", output_type=Company, web_search=True
+)
+```
+
+```text
+        company          website  founded      kind
+0      Pydantic     pydantic.dev     2022  software
+1  Raspberry Pi  raspberrypi.com     2009  hardware
+```
+
+`web_fetch=True` lets it open pages, which is how a link in a column gets read:
+
+```python
+pages = pd.DataFrame({"link": ["https://www.python.org/about/"]})
+pages = flow.map_column(
+    pages,
+    prompt="Open {link} and say in one sentence what the page is about.",
+    output_column="about",
+    web_fetch=True,
+)
+```
+
+- `web_search=True` allows three searches per row. Pass a number for a different limit.
+- Both use the provider's own tools, so the model has to support them. Claude, GPT and Gemini
+  models do; decision models such as Jev do not and say so.
+- It costs more than a plain call. The three rows above used about 51,000 input tokens, and
+  providers bill each search. Set a [token budget](#token-budget) for a large frame.
+- Answers come from the live web, so check a sample before trusting a whole column.
+
 ## Typed output
 
 Free text is hard to use as data. In the output above, each answer is a full sentence, and the
