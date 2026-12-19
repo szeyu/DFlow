@@ -8,7 +8,8 @@ whether the change helped, where it used to be a guess. score.misses shows the r
 wrong, which is where to look when improving the prompt.
 
 Here the labels follow a house rule (escalate when more than $100 is at stake or a lawyer is
-mentioned). The first prompt does not state the rule and the second does.
+mentioned). The first prompt does not state the rule, the second does, and the third run keeps
+the first prompt and adds five answered tickets as examples.
 """
 
 import os
@@ -53,8 +54,32 @@ prompts = {
     ),
 }
 
-for name, prompt in prompts.items():
-    score = flow.score(labelled, prompt=prompt, expected="label", output_type=Action)
+# A third way to get the rule across: no rule in the prompt, a few answered tickets instead.
+# They must be different rows from the ones being scored.
+examples = pd.DataFrame(
+    {
+        "ticket": [
+            "Absolutely disgusting support, I have never been so angry.",
+            "The $450 refund never arrived.",
+            "I want my $20 back.",
+            "Our solicitor has been informed.",
+            "Nothing works today and I am fed up!",
+        ],
+        "label": ["normal", "escalate", "normal", "escalate", "normal"],
+    }
+)
+
+runs = {
+    "without the rule": {"prompt": prompts["without the rule"]},
+    "with the rule": {"prompt": prompts["with the rule"]},
+    "without the rule, five examples": {
+        "prompt": prompts["without the rule"],
+        "examples": examples,
+    },
+}
+
+for name, options in runs.items():
+    score = flow.score(labelled, expected="label", output_type=Action, **options)
     print(f"{name}: {score}")
     if len(score.misses):
         print(score.misses.to_string(index=False))

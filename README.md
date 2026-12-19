@@ -215,6 +215,42 @@ model, and the change is measured.
   Free text will rarely match word for word.
 - Keep the expected column out of the prompt.
 
+## Teaching by example
+
+When rewording the prompt is not enough, show the model a few rows you answered yourself.
+`examples` is a DataFrame with the prompt's columns plus the answer column.
+
+```python
+examples = pd.DataFrame(
+    {
+        "ticket": [
+            "Absolutely disgusting support, I am so angry.",
+            "The $450 refund never arrived.",
+        ],
+        "action": ["normal", "escalate"],
+    }
+)
+
+df = flow.map_column(
+    df,
+    prompt="Should this support ticket be escalated? {ticket}",
+    output_column="action",
+    output_type=Literal["escalate", "normal"],
+    examples=examples,
+)
+```
+
+On the ten tickets from the section above, that prompt with no rule in it scored 8 of 10 on
+Claude Haiku and 7 of 10 on GPT. With five examples and the same prompt, both scored 10 of 10.
+
+- The answer is read from the column named by `output_column`. `map_columns` wants one column
+  per field, and `score` reads the `expected` column.
+- Every example is sent with every row, so a handful is the usual number. More examples cost
+  more input tokens on each call.
+- Examples can carry images and documents too: use the same `{photo:image}` prompt. Those
+  files are then sent again with every row, so keep such examples few.
+- When scoring, keep the examples and the scored rows separate, or the score flatters the prompt.
+
 ## pandas and polars
 
 Pass either kind of DataFrame and you get the same kind back. Everything on this page works the

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Concatenate, ParamSpec, TypeVar
 from pydantic import BaseModel
 from pydantic_ai.models import Model
 
+from dflow._examples import Shown
 from dflow._frames import Frame, adapt
 from dflow._models import resolve_model
 from dflow._prompts import build_jobs
@@ -179,6 +180,7 @@ class DFlow:
         progress: bool | None = None,
         web_search: bool | int = False,
         web_fetch: bool = False,
+        examples: Any = None,
     ) -> FrameT:
         """Return a copy of ``df`` with ``output_column`` filled by one model call per row.
 
@@ -195,13 +197,20 @@ class DFlow:
         ``web_fetch=True`` lets it open pages, such as a link held in a column. Both use the
         provider's own tools, so the model has to support them.
 
+        ``examples`` is a DataFrame of rows you have answered yourself: the prompt's columns plus
+        ``output_column`` holding the right answer. The model is shown each one before it
+        answers, which often helps more than rewording the prompt. Every example is sent with
+        every row, so a handful is the usual number. Examples may carry images or documents;
+        those files are then sent again with every row.
+
         ``map_column`` is the blocking form and works in a notebook too. Inside your own async
         code, use ``await flow.amap_column(...)`` so the event loop is not held up.
         """
         frame = adapt(df)
+        shown = Shown(examples, prompt, output_column)
         spec = self._spec(
             output_type=output_type,
-            system_prompt=system_prompt,
+            system_prompt=shown.instructions(system_prompt),
             on_error=on_error,
             model=model,
             concurrency=concurrency,
@@ -210,7 +219,8 @@ class DFlow:
             web_search=web_search,
             web_fetch=web_fetch,
         )
-        return frame.with_columns(column_cells(output_column, await self._run(frame, prompt, spec)))
+        results = await self._run(frame, prompt, spec, shown)
+        return frame.with_columns(column_cells(output_column, results))
 
     async def amap_columns(
         self,
@@ -227,11 +237,13 @@ class DFlow:
         web_search: bool | int = False,
         web_fetch: bool = False,
         prefix: str = "",
+        examples: Any = None,
     ) -> FrameT:
         """Return a copy of ``df`` with one new column per field of the pydantic ``output_type``.
 
         Column names are the field names, optionally prefixed with ``prefix``. The other
-        arguments work as in ``map_column``.
+        arguments work as in ``map_column``; ``examples`` needs one column per field, named as
+        the new columns will be.
 
         ``map_columns`` is the blocking form and works in a notebook too. Inside your own async
         code, use ``await flow.amap_columns(...)`` so the event loop is not held up.
@@ -242,9 +254,12 @@ class DFlow:
                 "map_columns needs output_type to be a pydantic BaseModel subclass; "
                 "use map_column for a single value."
             )
+        shown = Shown(
+            examples, prompt, {field: prefix + field for field in output_type.model_fields}
+        )
         spec = self._spec(
             output_type=output_type,
-            system_prompt=system_prompt,
+            system_prompt=shown.instructions(system_prompt),
             on_error=on_error,
             model=model,
             concurrency=concurrency,
@@ -254,7 +269,7 @@ class DFlow:
             web_fetch=web_fetch,
         )
         return frame.with_columns(
-            field_cells(output_type, await self._run(frame, prompt, spec), prefix)
+            field_cells(output_type, await self._run(frame, prompt, spec, shown), prefix)
         )
 
     async def afilter(
@@ -361,6 +376,7 @@ class DFlow:
         web_search: bool | int = False,
         web_fetch: bool = False,
         answer_column: str = "answer",
+        examples: Any = None,
     ) -> Score:
         """Check a prompt against rows whose right answer you already know.
 
@@ -368,6 +384,10 @@ class DFlow:
         that has one, and the result says how many of the model's answers match yours.
         ``score.misses`` is a DataFrame of the rows it got wrong, with the model's answer in
         ``answer_column``. Rows with an empty expected answer are left out and not sent.
+
+        ``examples`` works as in ``map_column``, with the right answer read from the
+        ``expected`` column. Score rows that are not among the examples, or the result flatters
+        the prompt.
 
         Use it to compare prompts or models on the same labelled rows before a full run. Do
         not put the expected column in the prompt. Text is compared without case or outer
@@ -383,9 +403,10 @@ class DFlow:
             )
         labelled = [value is not None for value in frame.values(expected)]
         scored = adapt(frame.keep(labelled))
+        shown = Shown(examples, prompt, expected)
         spec = self._spec(
             output_type=output_type,
-            system_prompt=system_prompt,
+            system_prompt=shown.instructions(system_prompt),
             on_error=on_error,
             model=model,
             concurrency=concurrency,
@@ -394,7 +415,7 @@ class DFlow:
             web_search=web_search,
             web_fetch=web_fetch,
         )
-        answers = column_cells(answer_column, await self._run(scored, prompt, spec))
+        answers = column_cells(answer_column, await self._run(scored, prompt, spec, shown))
         matches = [
             same(want, got)
             for want, got in zip(scored.values(expected), answers[answer_column], strict=True)
@@ -457,10 +478,13 @@ class DFlow:
     def usage(self) -> Usage:
         return self._meter.total
 
-    async def _run(self, frame: Frame, prompt: str, spec: MapSpec) -> list[RowResult]:
+    async def _run(
+        self, frame: Frame, prompt: str, spec: MapSpec, shown: Shown | None = None
+    ) -> list[RowResult]:
+        jobs = build_jobs(frame, prompt)
         meter = self._meter.call()
         try:
-            return await run_jobs(spec, build_jobs(frame, prompt), meter)
+            return await run_jobs(spec, shown.lead(jobs) if shown else jobs, meter)
         finally:
             self.last_run = meter.used
 
