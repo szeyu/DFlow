@@ -277,6 +277,7 @@ needs free text, use a general model. Both kinds can be steps in the same chain.
 | `bool` | Yes or no |
 | `float` bounded with `ge=0, le=1` | The probability of yes |
 | `list[Literal[...]]` | Every option that applies |
+| `Rubric({...})` from Pydantic AI | The level on a described scale, see below |
 | A pydantic model of the above | One column per field |
 | `str`, `int`, or a model with a text field | Not supported; raised before anything is sent |
 
@@ -309,6 +310,38 @@ Output:
 A `bool` column needs its question in `system_prompt`. With the question only in `prompt`, Jev
 has nothing to answer and the call raises. A `Literal` column works either way, because its
 options say what is being asked.
+
+A rubric is a scale where you describe each level in words and get the level number back. It
+works on general models too.
+
+```python
+from pydantic_ai import Rubric
+
+Urgency = Rubric(
+    {
+        1: "It can wait a few days.",
+        2: "It should be handled today.",
+        3: "Money is at risk until someone acts.",
+    },
+    description="How urgent the ticket is.",
+)
+
+tickets = pd.DataFrame(
+    {
+        "ticket": [
+            "Could you update the logo on the invoice template when you get a chance?",
+            "Our payment run fails in an hour and finance is waiting on a fix.",
+        ]
+    }
+)
+tickets = flow.map_column(tickets, prompt="{ticket}", output_column="urgency", output_type=Urgency)
+```
+
+```text
+                                              ticket  urgency
+0  Could you update the logo on the invoice templ...        1
+1  Our payment run fails in an hour and finance i...        3
+```
 
 ## Concurrency
 
@@ -395,6 +428,23 @@ On a bigger run with a cache it reads like
 answered from the cache and rows that failed add no tokens. If a call raises, `last_run` covers
 the rows that finished before the error. Multiply the token counts by
 your provider's current prices to get the cost.
+
+## Token budget
+
+Set `token_budget` to cap what a `DFlow` object may spend, input and output tokens together,
+over all its calls. It is a safety net for a large frame or a prompt that turns out longer than
+you thought.
+
+```python
+flow = DFlow(model="openai:gpt-6-luna", token_budget=2_000_000, cache="answers.jsonl")
+df = flow.map_column(df, prompt="Summarise: {review}", output_column="summary", on_error="null")
+```
+
+Once the budget is used, the remaining rows are not sent. They fail with `TokenBudgetExceeded`
+and follow `on_error` like any failed row: the default raises, `"null"` leaves them empty.
+With a `cache` the answered rows are kept, so you can raise the budget and run again for the
+rest. Calls already in flight when the budget is reached still finish, so the total can end a
+little above it.
 
 ## When a row fails
 

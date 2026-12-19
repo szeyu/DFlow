@@ -136,6 +136,8 @@ Calling `map_column` inside a running loop raises `RuntimeError` pointing to `am
 - `flow.last_run` is the row and token count of the most recent call and `flow.usage` is the
   total for that `DFlow` object. Both are a `Usage` with `rows`, `from_cache`, `failed`,
   `input_tokens`, `output_tokens`; `print(flow.last_run)` gives a one-line summary.
+- `token_budget=N` on `DFlow(...)` stops sending rows once that object has used N tokens.
+  Unsent rows fail with `dflow.TokenBudgetExceeded` and follow `on_error`.
 - For long runs pass `cache="answers.jsonl"` to `DFlow(...)`. Answers are saved as they arrive
   and a rerun only asks the rows that are missing. A stored answer is reused only for the same
   model, system prompt, output type and filled-in prompt. Failed rows are not stored.

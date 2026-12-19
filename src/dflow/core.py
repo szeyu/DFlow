@@ -12,7 +12,14 @@ from dflow._frames import Frame, adapt
 from dflow._models import resolve_model
 from dflow._prompts import build_jobs
 from dflow._rows import RowResult, column_cells, field_cells
-from dflow._runner import ErrorPolicy, MapSpec, check_concurrency, check_max_retries, run_jobs
+from dflow._runner import (
+    ErrorPolicy,
+    MapSpec,
+    check_concurrency,
+    check_max_retries,
+    check_token_budget,
+    run_jobs,
+)
 from dflow._usage import Usage, summarise
 
 if TYPE_CHECKING:
@@ -58,6 +65,10 @@ class DFlow:
             run can be rerun and only the missing rows are asked. Off by default.
         progress: Show how many rows are finished while a call runs: a tqdm bar when tqdm is
             installed, plain lines on stderr otherwise. Each call can override it.
+        token_budget: Stop sending rows once this object has used this many tokens, input
+            and output together, over all its calls. A row that is not sent fails with
+            ``TokenBudgetExceeded`` and follows ``on_error``. Calls already in flight when
+            the budget is reached still finish, so the total can end a little above it.
         api_keys: Optional keys by model-string prefix, e.g. ``{"anthropic": "sk-..."}``, used
             instead of the environment variable for that provider.
 
@@ -75,15 +86,18 @@ class DFlow:
         max_retries: int = 3,
         cache: str | os.PathLike[str] | None = None,
         progress: bool = False,
+        token_budget: int | None = None,
         api_keys: Mapping[str, str] | None = None,
     ) -> None:
         check_concurrency(concurrency)
         check_max_retries(max_retries)
+        check_token_budget(token_budget)
         self.model = model
         self.concurrency = concurrency
         self.max_retries = max_retries
         self.cache = Path(cache) if cache is not None else None
         self.progress = progress
+        self.token_budget = token_budget
         self.api_keys = dict(api_keys or {})
         self.last_run = Usage()
         self.usage = Usage()
@@ -190,6 +204,8 @@ class DFlow:
             max_retries=max_retries if max_retries is not None else self.max_retries,
             on_error=on_error,
             cache=self.cache,
+            token_budget=self.token_budget,
+            tokens_spent=self.usage.input_tokens + self.usage.output_tokens,
             progress=progress if progress is not None else self.progress,
         )
 

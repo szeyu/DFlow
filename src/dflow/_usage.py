@@ -36,7 +36,8 @@ class Usage:
         ]
         detail = f" ({', '.join(asides)})" if asides else ""
         return (
-            f"{self.rows:,} rows{detail}: {self.input_tokens:,} input tokens, "
+            f"{self.rows:,} {'row' if self.rows == 1 else 'rows'}{detail}: "
+            f"{self.input_tokens:,} input tokens, "
             f"{self.output_tokens:,} output tokens"
         )
 
