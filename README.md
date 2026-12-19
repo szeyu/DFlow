@@ -699,6 +699,27 @@ df = DFlow(model=FunctionModel(respond)).map_column(df, prompt="{review}", outpu
 
 `DFlow(model="test")` uses Pydantic AI's `TestModel`, which returns placeholder data.
 
+## Examples
+
+Each script runs as it is. Set `DFLOW_MODEL` to pick the model, or `DFLOW_MODEL=test` to try most
+of them without a key.
+
+| Script | Shows |
+|---|---|
+| [`basic_sentiment.py`](https://github.com/szeyu/DFlow/blob/main/skills/dflow/examples/basic_sentiment.py) | One new text column |
+| [`typed_labels.py`](https://github.com/szeyu/DFlow/blob/main/skills/dflow/examples/typed_labels.py) | Answers limited to a list of labels |
+| [`multi_column.py`](https://github.com/szeyu/DFlow/blob/main/skills/dflow/examples/multi_column.py) | Several typed columns from one call |
+| [`decision_model.py`](https://github.com/szeyu/DFlow/blob/main/skills/dflow/examples/decision_model.py) | Yes/no, labels, probability and multi-label on Jev |
+| [`rubric_scoring.py`](https://github.com/szeyu/DFlow/blob/main/skills/dflow/examples/rubric_scoring.py) | Scoring on a scale described in words |
+| [`two_models.py`](https://github.com/szeyu/DFlow/blob/main/skills/dflow/examples/two_models.py) | A different model for each column, each with its own token count |
+| [`filter_then_reply.py`](https://github.com/szeyu/DFlow/blob/main/skills/dflow/examples/filter_then_reply.py) | Preview a prompt, keep matching rows, then write replies; budget and cost |
+| [`polars_frame.py`](https://github.com/szeyu/DFlow/blob/main/skills/dflow/examples/polars_frame.py) | The same calls on a polars DataFrame |
+| [`image_column.py`](https://github.com/szeyu/DFlow/blob/main/skills/dflow/examples/image_column.py) | Asking about a picture in each row |
+| [`pdf_invoices.py`](https://github.com/szeyu/DFlow/blob/main/skills/dflow/examples/pdf_invoices.py) | Reading a PDF in each row into typed fields |
+| [`web_enrichment.py`](https://github.com/szeyu/DFlow/blob/main/skills/dflow/examples/web_enrichment.py) | Looking facts up on the web and opening a link (needs a real model) |
+| [`resume_long_run.py`](https://github.com/szeyu/DFlow/blob/main/skills/dflow/examples/resume_long_run.py) | Progress, a cache that resumes, and what the run used |
+| [`batch_overnight.py`](https://github.com/szeyu/DFlow/blob/main/skills/dflow/examples/batch_overnight.py) | Batch pricing (waits on the provider, so it takes minutes) |
+
 ## Coding agent skill
 
 DFlow comes with an agent skill that teaches a coding agent, such as Claude Code, to write
