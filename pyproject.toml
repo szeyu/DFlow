@@ -1,6 +1,6 @@
 [project]
 name = "dflow-llm"
-version = "0.1.1"
+version = "0.2.0"
 description = "Add LLM-generated columns to a pandas or polars DataFrame, one model call per row, with typed answers."
 readme = "README.md"
 license = "Apache-2.0"
