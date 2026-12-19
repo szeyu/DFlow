@@ -272,25 +272,16 @@ df = DFlow(model=FunctionModel(respond)).map_column(df, prompt="{review}", outpu
 
 ## Coding agent skill
 
-[`skills/dflow/`](skills/dflow/SKILL.md) is an agent skill that teaches a coding agent to write
-correct DFlow calls: extras, model strings, typed and multi-column output, decision models,
-chaining, notebooks, error handling and common mistakes. For Claude Code, copy the folder into
-your project's `.claude/skills/` directory (or `~/.claude/skills/` for all projects). Other
-agents that read `SKILL.md` files can use the same folder.
-
-The skill's examples run offline with `DFLOW_MODEL=test`:
+This repository ships an agent skill that teaches a coding agent, such as Claude Code,
+to write correct DFlow calls. Install it into your project with:
 
 ```bash
-DFLOW_MODEL=test uv run skills/dflow/examples/typed_labels.py
+npx skills add szeyu/DFlow
 ```
 
-## Limits
-
-- pandas only.
-- No automatic retry or backoff when a provider rate-limits you. The row fails and `on_error`
-  decides what happens; lower `concurrency` to stay under a limit.
-- Results are returned only when every row is done. If a long run is interrupted, finished rows
-  are not kept.
+Add `-g` to install it for all your projects. The skill covers extras, model strings, typed and
+multi-column output, decision models, chaining, notebooks, error handling and common mistakes.
+Its source is in [`skills/dflow/`](skills/dflow/SKILL.md), with runnable examples.
 
 ## Development
 
@@ -322,12 +313,6 @@ One-time setup:
    `pypi`. Optionally require a reviewer for it.
 
 To release: bump `version` in `pyproject.toml`, push, then publish a GitHub release.
-
-## Roadmap
-
-- polars DataFrames
-- retry with backoff on rate limits
-- a DataFrame accessor style, e.g. `df.dflow.map_column(...)`
 
 ## License
 
