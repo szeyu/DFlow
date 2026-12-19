@@ -247,7 +247,8 @@ Claude Haiku and 7 of 10 on GPT. With five examples and the same prompt, both sc
   per field, and `score` reads the `expected` column.
 - Every example is sent with every row, so a handful is the usual number. More examples cost
   more input tokens on each call.
-- Examples work with text prompts, not with images or documents.
+- Examples can carry images and documents too: use the same `{photo:image}` prompt. Those
+  files are then sent again with every row, so keep such examples few.
 - When scoring, keep the examples and the scored rows separate, or the score flatters the prompt.
 
 ## pandas and polars

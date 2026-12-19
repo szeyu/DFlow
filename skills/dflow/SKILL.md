@@ -142,7 +142,8 @@ out = await flow.amap_columns(df, prompt="Extract: {review}", output_type=Review
   prompts or models. For labels, yes/no and numbers, not free text.
 - `examples=labelled_df` on `map_column`, `map_columns` and `score` shows the model worked
   examples: the prompt's columns plus the answer column (`output_column`, the field columns, or
-  `expected`). A handful is enough; they are sent with every row. Text prompts only.
+  `expected`). A handful is enough; they are sent with every row, including any images or documents
+  they carry.
 - `flow.estimate(df, prompt=...)` runs 5 sample rows and returns an `Estimate` of the tokens and
   cost for the whole frame (`--estimate` on the command line).
 - `flow.preview(df, prompt=..., n=3)` returns the prompts the first rows would send, with no

@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, Concatenate, ParamSpec, TypeVar
 from pydantic import BaseModel
 from pydantic_ai.models import Model
 
-from dflow._examples import with_examples
+from dflow._examples import Shown
 from dflow._frames import Frame, adapt
 from dflow._models import resolve_model
 from dflow._prompts import build_jobs
@@ -200,15 +200,17 @@ class DFlow:
         ``examples`` is a DataFrame of rows you have answered yourself: the prompt's columns plus
         ``output_column`` holding the right answer. The model is shown each one before it
         answers, which often helps more than rewording the prompt. Every example is sent with
-        every row, so a handful is the usual number, and they work with text prompts only.
+        every row, so a handful is the usual number. Examples may carry images or documents;
+        those files are then sent again with every row.
 
         ``map_column`` is the blocking form and works in a notebook too. Inside your own async
         code, use ``await flow.amap_column(...)`` so the event loop is not held up.
         """
         frame = adapt(df)
+        shown = Shown(examples, prompt, output_column)
         spec = self._spec(
             output_type=output_type,
-            system_prompt=with_examples(system_prompt, examples, prompt, output_column),
+            system_prompt=shown.instructions(system_prompt),
             on_error=on_error,
             model=model,
             concurrency=concurrency,
@@ -217,7 +219,8 @@ class DFlow:
             web_search=web_search,
             web_fetch=web_fetch,
         )
-        return frame.with_columns(column_cells(output_column, await self._run(frame, prompt, spec)))
+        results = await self._run(frame, prompt, spec, shown)
+        return frame.with_columns(column_cells(output_column, results))
 
     async def amap_columns(
         self,
@@ -251,14 +254,12 @@ class DFlow:
                 "map_columns needs output_type to be a pydantic BaseModel subclass; "
                 "use map_column for a single value."
             )
+        shown = Shown(
+            examples, prompt, {field: prefix + field for field in output_type.model_fields}
+        )
         spec = self._spec(
             output_type=output_type,
-            system_prompt=with_examples(
-                system_prompt,
-                examples,
-                prompt,
-                {field: prefix + field for field in output_type.model_fields},
-            ),
+            system_prompt=shown.instructions(system_prompt),
             on_error=on_error,
             model=model,
             concurrency=concurrency,
@@ -268,7 +269,7 @@ class DFlow:
             web_fetch=web_fetch,
         )
         return frame.with_columns(
-            field_cells(output_type, await self._run(frame, prompt, spec), prefix)
+            field_cells(output_type, await self._run(frame, prompt, spec, shown), prefix)
         )
 
     async def afilter(
@@ -402,9 +403,10 @@ class DFlow:
             )
         labelled = [value is not None for value in frame.values(expected)]
         scored = adapt(frame.keep(labelled))
+        shown = Shown(examples, prompt, expected)
         spec = self._spec(
             output_type=output_type,
-            system_prompt=with_examples(system_prompt, examples, prompt, expected),
+            system_prompt=shown.instructions(system_prompt),
             on_error=on_error,
             model=model,
             concurrency=concurrency,
@@ -413,7 +415,7 @@ class DFlow:
             web_search=web_search,
             web_fetch=web_fetch,
         )
-        answers = column_cells(answer_column, await self._run(scored, prompt, spec))
+        answers = column_cells(answer_column, await self._run(scored, prompt, spec, shown))
         matches = [
             same(want, got)
             for want, got in zip(scored.values(expected), answers[answer_column], strict=True)
@@ -476,10 +478,13 @@ class DFlow:
     def usage(self) -> Usage:
         return self._meter.total
 
-    async def _run(self, frame: Frame, prompt: str, spec: MapSpec) -> list[RowResult]:
+    async def _run(
+        self, frame: Frame, prompt: str, spec: MapSpec, shown: Shown | None = None
+    ) -> list[RowResult]:
+        jobs = build_jobs(frame, prompt)
         meter = self._meter.call()
         try:
-            return await run_jobs(spec, build_jobs(frame, prompt), meter)
+            return await run_jobs(spec, shown.lead(jobs) if shown else jobs, meter)
         finally:
             self.last_run = meter.used
 

@@ -4,12 +4,19 @@ from typing import Literal
 import pandas as pd
 import pytest
 from pydantic import BaseModel
-from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelResponse,
+    TextPart,
+    ToolCallPart,
+    UserPromptPart,
+)
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from dflow import DFlow
 
 Sentiment = Literal["positive", "negative"]
+PNG = b"\x89PNG\r\n\x1a\n"
 
 
 def recording_model(answer: object = "positive") -> tuple[FunctionModel, list[str]]:
@@ -108,14 +115,63 @@ def test_examples_missing_the_answer_column_or_an_answer_are_refused_before_any_
     assert seen == []
 
 
-def test_examples_with_a_file_in_the_prompt_are_refused() -> None:
-    model, _seen = recording_model()
-    photos = pd.DataFrame({"photo": [b"\x89PNG\r\n\x1a\n"], "colour": ["red"]})
+def test_examples_with_a_picture_travel_in_front_of_each_rows_own_picture() -> None:
+    sent: list[list[object]] = []
 
-    with pytest.raises(ValueError, match="examples.*text"):
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        part = next(p for p in messages[0].parts if isinstance(p, UserPromptPart))
+        sent.append([p if isinstance(p, str) else bytes(p.data) for p in part.content])
+        assert not info.instructions
+        return ModelResponse(parts=[TextPart("blue")])
+
+    red, blue = PNG + b"red", PNG + b"blue"
+    examples = pd.DataFrame({"photo": [red], "colour": ["red"]})
+
+    DFlow(model=FunctionModel(respond)).map_column(
+        pd.DataFrame({"photo": [blue]}),
+        prompt="{photo:image} What colour?",
+        output_column="colour",
+        examples=examples,
+    )
+
+    assert sent == [
+        [
+            "Examples of correct answers:\n\nInput: ",
+            red,
+            " What colour?\nAnswer: red\n\nNow answer this one.\n\n",
+            blue,
+            " What colour?",
+        ]
+    ]
+
+
+def test_picture_examples_are_part_of_what_an_answer_is_cached_under(tmp_path: Path) -> None:
+    model, seen = recording_model("blue")
+    flow = DFlow(model=model, cache=tmp_path / "answers.jsonl")
+    ask = {"prompt": "{photo:image} What colour?", "output_column": "colour"}
+    photos = pd.DataFrame({"photo": [PNG + b"blue"]})
+    one = pd.DataFrame({"photo": [PNG + b"red"], "colour": ["red"]})
+
+    flow.map_column(photos, examples=one, **ask)
+    flow.map_column(photos, examples=one, **ask)
+    flow.map_column(photos, examples=one.assign(colour="crimson"), **ask)
+    flow.map_column(photos, **ask)
+
+    assert len(seen) == 3
+
+
+def test_an_example_whose_file_is_missing_is_refused_before_any_call() -> None:
+    model, seen = recording_model()
+    examples = pd.DataFrame({"photo": ["no/such/file.png"], "colour": ["red"]})
+
+    with pytest.raises(ValueError, match="example row 0 cannot be used"):
         DFlow(model=model).map_column(
-            photos, prompt="{photo:image} colour?", output_column="colour", examples=photos
+            pd.DataFrame({"photo": [PNG]}),
+            prompt="{photo:image} colour?",
+            output_column="colour",
+            examples=examples,
         )
+    assert seen == []
 
 
 def test_changing_the_examples_asks_again_instead_of_using_the_cache(tmp_path: Path) -> None:
