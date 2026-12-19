@@ -84,7 +84,9 @@ def counting_model() -> tuple[FunctionModel, list[str]]:
     return text_model(answer), calls
 
 
-@pytest.mark.parametrize("template", ["{revew}", "{review} {0}", "{review.upper}", "{}"])
+@pytest.mark.parametrize(
+    "template", ["{revew}", "{ review }", "{review} {0}", "{review.upper}", "{revew:.2f}"]
+)
 def test_bad_placeholder_raises_before_any_model_call(template: str) -> None:
     model, calls = counting_model()
     df = pd.DataFrame({"review": ["a", "b"]})
@@ -401,3 +403,59 @@ def test_empty_cells_render_as_empty_text_not_nan() -> None:
     )
 
     assert sorted(seen) == ["note=[] price=[]", "note=[late] price=[1.5]"]
+
+
+def prompts_sent(df: pd.DataFrame, template: str) -> list[str]:
+    model, calls = counting_model()
+    DFlow(model=model, concurrency=1).map_column(df, prompt=template, output_column="x")
+    return calls
+
+
+def test_misspelled_placeholder_suggests_the_column() -> None:
+    df = pd.DataFrame({"review": ["a"]})
+
+    with pytest.raises(ValueError, match=r"Did you mean \{review\}"):
+        prompts_sent(df, "Summarise: {reveiw}")
+
+
+def test_json_in_the_prompt_needs_no_escaping() -> None:
+    df = pd.DataFrame({"review": ["good"]})
+    template = 'Reply as {"label": "...", "meta": {"lang": "en"}} for: {review}'
+
+    assert prompts_sent(df, template) == [
+        'Reply as {"label": "...", "meta": {"lang": "en"}} for: good'
+    ]
+
+
+def test_placeholder_inside_nested_json_is_filled() -> None:
+    df = pd.DataFrame({"review": ["good"]})
+
+    assert prompts_sent(df, '{"a": {"b": {"text": "{review}"}}}') == [
+        '{"a": {"b": {"text": "good"}}}'
+    ]
+
+
+@pytest.mark.parametrize(
+    ("template", "sent"),
+    [
+        ("Return {} if unsure: {review}", "Return {} if unsure: good"),
+        ("a } b { c {review}", "a } b { c good"),
+        ("literal {{review}} then {review}", "literal {review} then good"),
+    ],
+)
+def test_braces_that_are_not_placeholders_stay_as_written(template: str, sent: str) -> None:
+    df = pd.DataFrame({"review": ["good"]})
+
+    assert prompts_sent(df, template) == [sent]
+
+
+def test_braces_in_cell_values_are_not_interpreted() -> None:
+    df = pd.DataFrame({"payload": ['{"user": "{name}"}'], "name": ["ann"]})
+
+    assert prompts_sent(df, "Data: {payload}") == ['Data: {"user": "{name}"}']
+
+
+def test_format_spec_and_column_names_with_spaces() -> None:
+    df = pd.DataFrame({"unit price": [1.5, float("nan")]})
+
+    assert prompts_sent(df, "costs {unit price:.2f}") == ["costs 1.50", "costs "]

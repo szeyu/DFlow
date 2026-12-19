@@ -128,8 +128,12 @@ Output (the wording depends on the model):
 A few things to know:
 
 - `{review}` refers to the `review` column. You can use any column, and several in one prompt.
-- A placeholder that is not a column raises `ValueError` before any model call. Write literal
-  braces as `{{` and `}}`.
+- A misspelled placeholder such as `{reveiw}` raises `ValueError` before any model call and
+  suggests the column you meant.
+- Other text in braces is left as written, so a JSON example in a prompt needs no escaping:
+  `prompt='Reply as {"label": "..."} for: {review}'`. To write a literal `{review}`, double the
+  braces: `{{review}}`.
+- Braces inside your data are never interpreted.
 - `map_column` returns a new DataFrame and leaves the input unchanged. Index and row order are
   kept.
 - An empty cell goes into the prompt as empty text.
