@@ -97,6 +97,11 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="print the prompts for the first three rows and stop; no model is called",
     )
+    run.add_argument(
+        "--estimate",
+        action="store_true",
+        help="run five sample rows, print what the whole file would use, and stop",
+    )
     return parser
 
 
@@ -121,6 +126,18 @@ def _run(args: argparse.Namespace) -> int:
         batch=args.batch,
         progress=not args.quiet,
     )
+    if args.estimate:
+        print(
+            flow.estimate(
+                read(args.input),
+                prompt=args.prompt,
+                output_type=_output_type(args),
+                system_prompt=args.system,
+                web_search=args.web_search,
+                web_fetch=args.web_fetch,
+            )
+        )
+        return 0
     result = flow.map_column(
         read(args.input),
         prompt=args.prompt,

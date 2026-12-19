@@ -164,6 +164,23 @@ Summarise in five words: Service was slow.
 It shows three rows unless you pass `n=`. On the command line, add `--preview` to a
 `dflow run` command.
 
+## Estimating a run
+
+`estimate` runs five rows for real and scales the result up, so you know roughly what the whole
+frame will use before you commit to it.
+
+```python
+print(flow.estimate(df, prompt="Sentiment of: {review}"))
+```
+
+```text
+40 rows: about 9,424 input tokens, 448 output tokens, about $0.0012 (from 5 sample rows)
+```
+
+The real run of those 40 rows used 9,551 input tokens. The sample rows are spread over the
+frame, repeated rows are counted once, and the five calls are paid for. If your rows vary a lot
+in length, pass a bigger `sample=`. On the command line, add `--estimate`.
+
 ## pandas and polars
 
 Pass either kind of DataFrame and you get the same kind back. Everything on this page works the
