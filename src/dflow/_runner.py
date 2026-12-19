@@ -8,7 +8,7 @@ from collections.abc import Coroutine, Generator, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
-from typing import Any, Literal, get_args
+from typing import Any
 
 from pydantic_ai import Agent, UserContent
 from pydantic_ai.agent import AgentRunResult
@@ -28,14 +28,12 @@ from pydantic_ai.exceptions import (
     ModelUnavailableError,
     UserError,
 )
-from pydantic_ai.models import Model
 
 from dflow._cache import MISS, AnswerCache
 from dflow._progress import open_progress
 from dflow._rows import Answered, Failed, RowJob, RowResult
+from dflow._spec import MapSpec
 from dflow._usage import CallMeter
-
-ErrorPolicy = Literal["raise", "null"]
 
 # Errors that would fail every row the same way. They are raised whatever the error policy, so
 # a wrong setup cannot turn into a column of empty cells. Quota and rate-limit errors are left
@@ -66,63 +64,6 @@ _NO_QUESTION_HINT = (
     "instructions), or use map_columns with a description on each field. Keep prompt= for the "
     "text being judged."
 )
-
-
-@dataclass(frozen=True)
-class MapSpec:
-    """How one map call is run: the model, what to ask of it, and the limits it runs under."""
-
-    model: Model
-    system_prompt: str | None
-    output_type: Any
-    concurrency: int
-    max_retries: int
-    on_error: ErrorPolicy
-    cache: Path | None
-    progress: bool
-    token_budget: int | None = None
-    web_search: bool | int = False
-    """True lets a row search the web; a number also caps its searches, where the model's
-    provider supports a cap."""
-    web_fetch: bool = False
-    ask_repeats: bool = False
-    """Send every row, even when an earlier row in the call asks exactly the same thing."""
-    batch: bool = False
-    """Send the rows through the provider's batch API: cheaper, and slower to come back."""
-
-    def answer_scope(self) -> dict[str, Any]:
-        """The settings that decide what the answer to a prompt is. An answer is cached under
-        these and the prompt, so a setting added above that changes answers belongs here too."""
-        return {
-            "model_id": self.model.model_id,
-            "system_prompt": self.system_prompt,
-            "output_type": self.output_type,
-            "web": (self.web_search, self.web_fetch),
-        }
-
-    def __post_init__(self) -> None:
-        if self.on_error not in get_args(ErrorPolicy):
-            raise ValueError(f"on_error must be 'raise' or 'null', got {self.on_error!r}")
-        check_concurrency(self.concurrency)
-        check_max_retries(self.max_retries)
-        check_token_budget(self.token_budget)
-        if self.web_search < 0:
-            raise ValueError("web_search must be True, False or a number of searches from 0 up")
-
-
-def check_concurrency(concurrency: int) -> None:
-    if concurrency < 1:
-        raise ValueError("concurrency must be at least 1")
-
-
-def check_max_retries(max_retries: int) -> None:
-    if max_retries < 0:
-        raise ValueError("max_retries must be 0 or more")
-
-
-def check_token_budget(token_budget: int | None) -> None:
-    if token_budget is not None and token_budget < 1:
-        raise ValueError("token_budget must be at least 1, or None for no limit")
 
 
 class TokenBudgetExceeded(RuntimeError):
@@ -157,7 +98,7 @@ def plan(spec: MapSpec, jobs: Sequence[RowJob | Failed]) -> list[Planned | Faile
     no row at all could be built, which is a mistake in the setup whatever the policy.
     """
     unusable = [job for job in jobs if isinstance(job, Failed)]
-    if unusable and (spec.on_error == "raise" or len(unusable) == len(jobs)):
+    if unusable and (spec.limits.on_error == "raise" or len(unusable) == len(jobs)):
         _annotate(unusable[0].error, unusable[0].index)
         raise unusable[0].error
     planned: list[Planned | Failed] = []
@@ -169,7 +110,7 @@ def plan(spec: MapSpec, jobs: Sequence[RowJob | Failed]) -> list[Planned | Faile
             continue
         asked_before = times_asked.get(job.key, 0)
         times_asked[job.key] = asked_before + 1
-        if asked_before and not spec.ask_repeats:
+        if asked_before and not spec.limits.ask_repeats:
             planned.append(Planned(job, job.key, repeats=first_asking[job.key]))
             continue
         key = f"{job.key}\x00repeat {asked_before}" if asked_before else job.key
@@ -205,19 +146,19 @@ async def run(
     finish: they are paid for, so their answers are counted and cached before the error is
     raised.
     """
-    batching = _batching() if spec.batch else None
+    batching = _batching() if spec.limits.batch else None
     agent: Agent[None, Any] = Agent(
-        spec.model,
-        output_type=spec.output_type,
-        instructions=spec.system_prompt,
+        spec.ask.model,
+        output_type=spec.ask.output_type,
+        instructions=spec.ask.system_prompt,
         capabilities=[*_web_capabilities(spec), *([batching] if batching else [])],
     )
     # A batch wants every row queued at once, so the cap on calls in flight does not apply,
     # and it resubmits failed requests itself, so dflow does not retry on top of that.
-    gate = asyncio.Semaphore(max(len(planned), 1) if batching else spec.concurrency)
-    retries = 0 if batching else spec.max_retries
+    gate = asyncio.Semaphore(max(len(planned), 1) if batching else spec.limits.concurrency)
+    retries = 0 if batching else spec.limits.max_retries
     cache = open_cache(spec)
-    progress = open_progress(len(planned), spec.progress)
+    progress = open_progress(len(planned), spec.limits.progress)
     stopped_by: Exception | None = None
 
     async def ask(job: RowJob, cache_key: str) -> RowResult | _NotSent:
@@ -228,15 +169,18 @@ async def run(
             if stopped_by is not None:
                 return _NOT_SENT
             try:
-                if spec.token_budget is not None and meter.tokens_spent >= spec.token_budget:
+                if (
+                    spec.limits.token_budget is not None
+                    and meter.tokens_spent >= spec.limits.token_budget
+                ):
                     raise TokenBudgetExceeded(
-                        f"token budget of {spec.token_budget:,} reached "
+                        f"token budget of {spec.limits.token_budget:,} reached "
                         f"({meter.tokens_spent:,} used), so this row was not sent"
                     )
                 prompt = job.prompt if isinstance(job.prompt, str) else job.prompt()
                 run = await _answer(agent, prompt, retries)
             except Exception as exc:
-                if spec.on_error == "null" and not isinstance(exc, SETUP_ERRORS):
+                if spec.limits.on_error == "null" and not isinstance(exc, SETUP_ERRORS):
                     return Failed(job.index, exc)
                 if stopped_by is None:
                     _annotate(exc, job.index)
@@ -306,19 +250,19 @@ def _batching() -> BatchModelRequests:
 def _web_capabilities(spec: MapSpec) -> list[AbstractCapability[Any]]:
     """The provider's own search and page-fetch tools. A model without them raises UserError."""
     capabilities: list[AbstractCapability[Any]] = []
-    if spec.web_search is True:
+    if spec.ask.web_search is True:
         capabilities.append(WebSearch())
-    elif spec.web_search:
-        capabilities.append(WebSearch(max_uses=spec.web_search))
-    if spec.web_fetch:
+    elif spec.ask.web_search:
+        capabilities.append(WebSearch(max_uses=spec.ask.web_search))
+    if spec.ask.web_fetch:
         capabilities.append(WebFetch())
     return capabilities
 
 
 def open_cache(spec: MapSpec) -> AnswerCache | None:
-    if spec.cache is None:
+    if spec.limits.cache is None:
         return None
-    return AnswerCache(spec.cache, **spec.answer_scope())
+    return AnswerCache(spec.limits.cache, spec.ask)
 
 
 async def _answer(

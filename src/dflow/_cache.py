@@ -13,33 +13,28 @@ from typing import Any, Final
 
 from pydantic import TypeAdapter, ValidationError
 
+from dflow._spec import Ask
+
 MISS: Final = object()
 """Returned by `AnswerCache.lookup` when there is no stored answer; None can be a real answer."""
 
 
 class AnswerCache:
-    def __init__(
-        self,
-        path: Path,
-        *,
-        model_id: str,
-        system_prompt: str | None,
-        output_type: Any,
-        web: tuple[bool | int, bool] = (False, False),
-    ) -> None:
+    def __init__(self, path: Path, ask: Ask) -> None:
         self._path = path
         try:
-            self._adapter: TypeAdapter[Any] = TypeAdapter(output_type)
+            self._adapter: TypeAdapter[Any] = TypeAdapter(ask.output_type)
             schema = self._adapter.json_schema()
         except Exception as exc:
             raise TypeError(
-                f"cache= cannot store answers of output_type {output_type!r}; use a plain type, "
+                f"cache= cannot store answers of output_type {ask.output_type!r}; use a plain "
+                "type, "
                 "a Literal or a pydantic model, or leave the cache off for this call."
             ) from exc
-        self._scope = [model_id, system_prompt, schema]
-        if any(web):
+        self._scope = [ask.model.model_id, ask.system_prompt, schema]
+        if ask.web_search or ask.web_fetch:
             # Added only when the web is used, so answers stored before this option still match.
-            self._scope.append({"web_search": web[0], "web_fetch": web[1]})
+            self._scope.append({"web_search": ask.web_search, "web_fetch": ask.web_fetch})
         self._stored = _load(path)
 
     def lookup(self, prompt: str) -> Any:

@@ -294,6 +294,7 @@ Runnable scripts in `examples/`:
 | `rubric_scoring.py` | Scoring on a scale described in words |
 | `two_models.py` | A different model for each column, each with its own token count |
 | `score_a_prompt.py` | Measuring a prompt against rows you labelled, and seeing what it gets wrong |
+| `checked_answers.py` | Your own rules on each answer with pydantic validators; a broken rule asks the model again |
 | `answer_with_reason.py` | A short reason next to each answer |
 | `filter_then_reply.py` | Preview a prompt, keep matching rows, then write replies; budget and cost |
 | `polars_frame.py` | The same calls on a polars DataFrame |

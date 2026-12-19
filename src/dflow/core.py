@@ -22,18 +22,14 @@ from dflow._models import resolve_model
 from dflow._prompts import build_jobs
 from dflow._rows import Failed, RowJob, RowResult, column_cells, field_cells
 from dflow._runner import (
-    ErrorPolicy,
-    MapSpec,
     Planned,
     called_from,
-    check_concurrency,
-    check_max_retries,
-    check_token_budget,
     plan,
     run,
     to_send,
 )
 from dflow._score import Comparison, ModelResult, Score, same
+from dflow._spec import Ask, ErrorPolicy, Limits, MapSpec
 from dflow._usage import Estimate, Meter, Usage
 
 if TYPE_CHECKING:
@@ -165,9 +161,7 @@ class DFlow:
         batch: bool = False,
         api_keys: Mapping[str, str] | None = None,
     ) -> None:
-        check_concurrency(concurrency)
-        check_max_retries(max_retries)
-        check_token_budget(token_budget)
+        Limits(concurrency, max_retries, token_budget=token_budget)  # checks the three
         self.model = model
         self.concurrency = concurrency
         self.max_retries = max_retries
@@ -222,18 +216,9 @@ class DFlow:
         code, use ``await flow.amap_column(...)`` so the event loop is not held up.
         """
         frame = adapt(df)
-        options = _Options(
-            system_prompt,
-            on_error,
-            model,
-            concurrency,
-            max_retries,
-            progress,
-            web_search,
-            web_fetch,
-            examples,
-        )
-        results, _ = await self._ask(frame, prompt, output_type, output_column, options)
+        options = _Options.of(locals())
+        asked = _Question(frame, prompt, output_type, output_column)
+        results, _ = await self._ask(asked, options)
         return frame.with_columns(column_cells(output_column, results))
 
     async def amap_columns(
@@ -268,19 +253,9 @@ class DFlow:
                 "map_columns needs output_type to be a pydantic BaseModel subclass; "
                 "use map_column for a single value."
             )
-        options = _Options(
-            system_prompt,
-            on_error,
-            model,
-            concurrency,
-            max_retries,
-            progress,
-            web_search,
-            web_fetch,
-            examples,
-        )
+        options = _Options.of(locals())
         answers = _field_columns(output_type, prefix)
-        results, _ = await self._ask(frame, prompt, output_type, answers, options)
+        results, _ = await self._ask(_Question(frame, prompt, output_type, answers), options)
         return frame.with_columns(field_cells(output_type, results, prefix))
 
     async def afilter(
@@ -308,18 +283,8 @@ class DFlow:
         code, use ``await flow.afilter(...)`` so the event loop is not held up.
         """
         frame = adapt(df)
-        options = _Options(
-            system_prompt,
-            on_error,
-            model,
-            concurrency,
-            max_retries,
-            progress,
-            web_search,
-            web_fetch,
-            None,
-        )
-        results, _ = await self._ask(frame, prompt, bool, None, options)
+        options = _Options.of(locals(), examples=None)
+        results, _ = await self._ask(_Question(frame, prompt, bool, None), options)
         return frame.keep([said_yes is True for said_yes in column_cells("keep", results)["keep"]])
 
     async def aestimate(
@@ -360,27 +325,18 @@ class DFlow:
         if sample < 1:
             raise ValueError("sample must be at least 1")
         frame = adapt(df)
-        options = _Options(
-            system_prompt,
-            on_error,
-            model,
-            concurrency,
-            max_retries,
-            progress,
-            web_search,
-            web_fetch,
-            examples,
-        )
+        options = _Options.of(locals())
         answers = output_column
         if answers is None and _is_model(output_type):
             answers = _field_columns(output_type, prefix)
-        spec, jobs = self._prepare(frame, prompt, output_type, answers, options)
+        spec, jobs = self._prepare(_Question(frame, prompt, output_type, answers), options)
         left = to_send(spec, plan(spec, jobs))
         chosen = _spread(left, sample)
         used = Usage()
         if chosen:
             # The sample is asked now, at the normal price, even on a flow that batches.
-            _, used = await self._send(dataclasses.replace(spec, batch=False), chosen)
+            now = dataclasses.replace(spec, limits=dataclasses.replace(spec.limits, batch=False))
+            _, used = await self._send(now, chosen)
         else:
             self.last_run = used
         return Estimate.scaled(used, rows=frame.height, calls=len(left), sampled=len(chosen))
@@ -419,18 +375,9 @@ class DFlow:
         spaces; it suits labels, yes/no and numbers, not free text. ``score`` is the blocking
         form.
         """
-        options = _Options(
-            system_prompt,
-            on_error,
-            model,
-            concurrency,
-            max_retries,
-            progress,
-            web_search,
-            web_fetch,
-            examples,
-        )
-        score, _ = await self._score(df, prompt, expected, output_type, answer_column, options)
+        options = _Options.of(locals())
+        asked = _Question(adapt(df), prompt, output_type, expected)
+        score, _ = await self._score(asked, answer_column, options)
         return score
 
     async def acompare(
@@ -461,22 +408,11 @@ class DFlow:
             raise ValueError("models needs at least one model to compare")
         # Every model is resolved before any is paid for, so a typo in the list costs nothing.
         resolved = [resolve_model(model, self.api_keys) for model in models]
+        asked = _Question(adapt(df), prompt, output_type, expected)
         results: list[ModelResult] = []
         for given, model in zip(models, resolved, strict=True):
-            options = _Options(
-                system_prompt,
-                on_error,
-                model,
-                concurrency,
-                max_retries,
-                progress,
-                web_search,
-                web_fetch,
-                examples,
-            )
-            score, usage = await self._score(
-                df, prompt, expected, output_type, answer_column, options
-            )
+            options = _Options.of(locals())
+            score, usage = await self._score(asked, answer_column, options)
             name = given if isinstance(given, str) else model.model_id
             results.append(ModelResult(name, score, usage))
         return Comparison(results)
@@ -504,15 +440,12 @@ class DFlow:
         return self._meter.total
 
     async def _score(
-        self,
-        df: Any,
-        prompt: str,
-        expected: str,
-        output_type: Any,
-        answer_column: str,
-        options: "_Options",
+        self, asked: "_Question", answer_column: str, options: "_Options"
     ) -> tuple[Score, Usage]:
-        frame = adapt(df)
+        """Ask every row that has an expected answer and compare. `asked.answers` names the
+        column of expected answers."""
+        frame, expected = asked.frame, asked.answers
+        assert isinstance(expected, str)
         if expected not in frame.columns:
             close = difflib.get_close_matches(expected, frame.columns, n=1)
             hint = f" Did you mean {close[0]!r}?" if close else ""
@@ -524,13 +457,13 @@ class DFlow:
                 f"the model's answers would be written to {answer_column!r}, which is already a "
                 "column. Pass answer_column= with another name."
             )
-        if _is_model(output_type):
+        if _is_model(asked.output_type):
             raise TypeError(
                 "score compares one answer with one expected value, so output_type cannot be a "
                 "pydantic model. Score one field at a time with its own type."
             )
         scored = adapt(frame.keep([value is not None for value in frame.values(expected)]))
-        results, usage = await self._ask(scored, prompt, output_type, expected, options)
+        results, usage = await self._ask(dataclasses.replace(asked, frame=scored), options)
         answers = column_cells(answer_column, results)
         matches = [
             same(want, got)
@@ -544,54 +477,40 @@ class DFlow:
         )
         return score, usage
 
-    async def _ask(
-        self,
-        frame: Frame,
-        prompt: str,
-        output_type: Any,
-        answers: str | dict[str, str] | None,
-        options: "_Options",
-    ) -> tuple[list[RowResult], Usage]:
-        """One call: every row of `frame` asked, with what that used.
-
-        `answers` names where an example's right answer is found: a column, or a column per
-        field. Every public method goes through here, so they all take the same options.
-        """
-        spec, jobs = self._prepare(frame, prompt, output_type, answers, options)
+    async def _ask(self, asked: "_Question", options: "_Options") -> tuple[list[RowResult], Usage]:
+        """One call: every row asked, with what that used. Every public method goes through
+        here, so they all take the same options."""
+        spec, jobs = self._prepare(asked, options)
         return await self._send(spec, plan(spec, jobs))
 
     def _prepare(
-        self,
-        frame: Frame,
-        prompt: str,
-        output_type: Any,
-        answers: str | dict[str, str] | None,
-        options: "_Options",
+        self, asked: "_Question", options: "_Options"
     ) -> tuple[MapSpec, list[RowJob | Failed]]:
         """The checked settings of one call and its jobs, examples applied to both."""
-        if options.examples is not None and answers is None:
+        if options.examples is not None and asked.answers is None:
             raise ValueError(
                 "examples needs to know which column holds the right answer: pass output_column."
             )
-        shown = Shown(options.examples, prompt, answers or "")
-        spec = MapSpec(
-            model=resolve_model(
-                options.model if options.model is not None else self.model, self.api_keys
-            ),
+        shown = Shown(options.examples, asked.prompt, asked.answers or "")
+        model = options.model if options.model is not None else self.model
+        ask = Ask(
+            model=resolve_model(model, self.api_keys),
             system_prompt=shown.instructions(options.system_prompt),
-            output_type=output_type,
+            output_type=asked.output_type,
+            web_search=options.web_search,
+            web_fetch=options.web_fetch,
+        )
+        limits = Limits(
             concurrency=self.concurrency if options.concurrency is None else options.concurrency,
             max_retries=self.max_retries if options.max_retries is None else options.max_retries,
             on_error=options.on_error,
             cache=self.cache,
+            progress=self.progress if options.progress is None else options.progress,
             token_budget=self.token_budget,
             ask_repeats=self.ask_repeats,
             batch=self.batch,
-            progress=self.progress if options.progress is None else options.progress,
-            web_search=options.web_search,
-            web_fetch=options.web_fetch,
         )
-        return spec, shown.lead(build_jobs(frame, prompt))
+        return MapSpec(ask, limits), shown.lead(build_jobs(asked.frame, asked.prompt))
 
     async def _send(
         self, spec: MapSpec, planned: Sequence[Planned | Failed]
@@ -604,8 +523,19 @@ class DFlow:
 
 
 @dataclass(frozen=True)
+class _Question:
+    """What one call asks about: the rows, the prompt, and the kind of answer wanted."""
+
+    frame: Frame
+    prompt: str
+    output_type: Any
+    answers: str | dict[str, str] | None
+    """Where an example's right answer is found: a column, a column per field, or nowhere."""
+
+
+@dataclass(frozen=True)
 class _Options:
-    """What every call accepts, in the order the public methods list it."""
+    """The options every call accepts."""
 
     system_prompt: str | None
     on_error: ErrorPolicy
@@ -616,6 +546,14 @@ class _Options:
     web_search: bool | int
     web_fetch: bool
     examples: Any
+
+    @classmethod
+    def of(cls, arguments: Mapping[str, Any], **fixed: Any) -> "_Options":
+        """The options among a method's own arguments (pass `locals()`). Every option must be
+        there or be given in `fixed`, so a renamed parameter fails loudly instead of quietly
+        taking a default."""
+        values = {**arguments, **fixed}
+        return cls(**{field.name: values[field.name] for field in dataclasses.fields(cls)})
 
 
 def _is_model(output_type: Any) -> bool:
