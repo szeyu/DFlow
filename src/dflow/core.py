@@ -13,6 +13,7 @@ from dflow._models import resolve_model
 from dflow._outputs import column_cells, field_cells
 from dflow._prompts import build_jobs
 from dflow._runner import ErrorPolicy, Failed, MapSpec, RowResult, run_jobs
+from dflow._usage import Usage, summarise
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -36,6 +37,10 @@ class DFlow:
             run can be rerun and only the missing rows are asked. Off by default.
         api_keys: Optional keys by model-string prefix, e.g. ``{"anthropic": "sk-..."}``, used
             instead of the environment variable for that provider.
+
+    Attributes:
+        last_run: Rows and tokens of the most recent call, as a ``Usage``.
+        usage: The same, added up over every call made with this object.
     """
 
     def __init__(
@@ -54,6 +59,8 @@ class DFlow:
         self.max_retries = max_retries
         self.cache = Path(cache) if cache is not None else None
         self.api_keys = dict(api_keys or {})
+        self.last_run = Usage()
+        self.usage = Usage()
 
     def map_column(
         self,
@@ -143,7 +150,7 @@ class DFlow:
         spec = self._spec(
             prompt, output_type, system_prompt, on_error, model, concurrency, max_retries
         )
-        return frame.with_columns(column_cells(output_column, await _run(frame, spec)))
+        return frame.with_columns(column_cells(output_column, await self._run(frame, spec)))
 
     async def amap_columns(
         self,
@@ -168,7 +175,7 @@ class DFlow:
         spec = self._spec(
             prompt, output_type, system_prompt, on_error, model, concurrency, max_retries
         )
-        return frame.with_columns(field_cells(output_type, await _run(frame, spec), prefix))
+        return frame.with_columns(field_cells(output_type, await self._run(frame, spec), prefix))
 
     def _spec(
         self,
@@ -198,11 +205,12 @@ class DFlow:
             cache=self.cache,
         )
 
-
-async def _run(frame: Frame, spec: MapSpec) -> list[RowResult]:
-    results = await run_jobs(spec, build_jobs(frame, spec.prompt))
-    _warn_failures(results)
-    return results
+    async def _run(self, frame: Frame, spec: MapSpec) -> list[RowResult]:
+        results = await run_jobs(spec, build_jobs(frame, spec.prompt))
+        self.last_run = summarise(results)
+        self.usage += self.last_run
+        _warn_failures(results)
+        return results
 
 
 def _check_concurrency(concurrency: int) -> None:
