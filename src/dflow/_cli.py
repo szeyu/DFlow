@@ -121,6 +121,14 @@ def _run(args: argparse.Namespace) -> int:
     read = _handler(_READERS, args.input)
     if args.out is None and not args.estimate:
         _fail("no output file given. Pass --out FILE.")
+    if args.out is not None and not args.estimate:
+        # Found out now, not after every row has been answered and paid for.
+        try:
+            args.out.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            _fail(f"cannot write {args.out}: {exc}")
+        if not os.access(args.out.parent, os.W_OK):
+            _fail(f"cannot write {args.out}: the folder is not writable.")
     write = _handler(_WRITERS, args.out) if args.out is not None else None
 
     flow = DFlow(

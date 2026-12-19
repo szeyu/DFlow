@@ -36,6 +36,12 @@ class AnswerCache:
             # Added only when the web is used, so answers stored before this option still match.
             self._scope.append({"web_search": ask.web_search, "web_fetch": ask.web_fetch})
         self._stored = _load(path)
+        # Found out now, before a row is paid for, not when the first answer comes back.
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.open("a", encoding="utf-8").close()
+        except OSError as exc:
+            raise OSError(f"the cache file {path} cannot be written: {exc}") from exc
 
     def lookup(self, prompt: str) -> Any:
         """The stored answer for this prompt, or `MISS`.
@@ -55,7 +61,6 @@ class AnswerCache:
         key = self._key(prompt)
         plain = self._adapter.dump_python(value, mode="json")
         self._stored[key] = plain
-        self._path.parent.mkdir(parents=True, exist_ok=True)
         with self._path.open("a", encoding="utf-8") as file:
             file.write(json.dumps({"key": key, "value": plain}, ensure_ascii=False) + "\n")
 

@@ -411,12 +411,20 @@ class DFlow:
         resolved = [resolve_model(model, self.api_keys) for model in models]
         asked = _Question(adapt(df), prompt, output_type, expected)
         results: list[ModelResult] = []
-        for given, model in zip(models, resolved, strict=True):
-            options = _Options.of(locals())
-            score, usage = await self._score(asked, answer_column, options)
-            name = given if isinstance(given, str) else model.model_id
-            results.append(ModelResult(name, score, usage))
-        self.last_run = sum((result.usage for result in results), Usage())
+        used = Usage()
+        try:
+            for given, model in zip(models, resolved, strict=True):
+                options = _Options.of(locals())
+                self.last_run = Usage()
+                try:
+                    score, usage = await self._score(asked, answer_column, options)
+                finally:
+                    # Also when this model raised: the rows it finished were paid for.
+                    used += self.last_run
+                name = given if isinstance(given, str) else model.model_id
+                results.append(ModelResult(name, score, usage))
+        finally:
+            self.last_run = used
         return Comparison(results)
 
     map_column = _blocking(amap_column)
