@@ -1,10 +1,5 @@
 # From the command line
 
-Run a prompt over a CSV, JSON or Parquet file without writing Python.
-
-The examples continue from the [README](../README.md): `flow` is a `DFlow` object and `df` is a
-DataFrame with a `review` column.
-
 Installing DFlow also gives you a `dflow` command, for when you have a file and don't want to
 write Python.
 
@@ -36,4 +31,6 @@ I live in Malaysia.,3,neutral
 - `--cache answers.jsonl` keeps answers so a rerun resumes, `--token-budget` caps spending,
   `--web-search` and `--web-fetch` let the model use the web, and `--skip-failed` leaves a
   failed row empty where the default stops at the first failure.
+- `--preview` prints the first three prompts and calls no model. `--estimate` runs five rows
+  and prints what the whole file would use. Neither needs `--out`.
 - Set `DFLOW_MODEL` once to leave out `--model`. Run `dflow run --help` for the full list.

@@ -24,11 +24,13 @@ from dflow._rows import Failed, RowJob, RowResult, column_cells, field_cells
 from dflow._runner import (
     ErrorPolicy,
     MapSpec,
+    Planned,
     called_from,
     check_concurrency,
     check_max_retries,
     check_token_budget,
-    run_jobs,
+    plan,
+    run,
     to_send,
 )
 from dflow._score import Comparison, ModelResult, Score, same
@@ -41,6 +43,7 @@ if TYPE_CHECKING:
 FrameT = TypeVar("FrameT", "pd.DataFrame", "pl.DataFrame")
 P = ParamSpec("P")
 R = TypeVar("R")
+T = TypeVar("T")
 
 
 def _blocking(
@@ -93,6 +96,7 @@ def _on_its_own_thread(call: Coroutine[Any, Any, R]) -> R:
     )
     thread.start()
     waiting = asyncio.current_task()
+    cancelled_before = waiting.cancelling() if waiting is not None else 0
     try:
         while True:
             try:
@@ -100,7 +104,8 @@ def _on_its_own_thread(call: Coroutine[Any, Any, R]) -> R:
             except concurrent.futures.TimeoutError:
                 # Under asyncio.run, Ctrl-C does not raise here: it marks the waiting task as
                 # cancelled, and this thread would never hear of it while it blocks the loop.
-                if waiting is not None and waiting.cancelling():
+                # A cancellation from before this call, such as an expired timeout, is not one.
+                if waiting is not None and waiting.cancelling() > cancelled_before:
                     raise KeyboardInterrupt from None
     except KeyboardInterrupt:
         started.wait()
@@ -366,9 +371,11 @@ class DFlow:
             web_fetch,
             examples,
         )
-        answers = _field_columns(output_type, prefix) if _is_model(output_type) else output_column
+        answers = output_column
+        if answers is None and _is_model(output_type):
+            answers = _field_columns(output_type, prefix)
         spec, jobs = self._prepare(frame, prompt, output_type, answers, options)
-        left = to_send(spec, jobs)
+        left = to_send(spec, plan(spec, jobs))
         chosen = _spread(left, sample)
         used = Usage()
         if chosen:
@@ -441,6 +448,7 @@ class DFlow:
         progress: bool | None = None,
         web_search: bool | int = False,
         web_fetch: bool = False,
+        answer_column: str = "answer",
         examples: Any = None,
     ) -> Comparison:
         """Score the same labelled rows on several models, to see which is good enough.
@@ -466,7 +474,9 @@ class DFlow:
                 web_fetch,
                 examples,
             )
-            score, usage = await self._score(df, prompt, expected, output_type, "answer", options)
+            score, usage = await self._score(
+                df, prompt, expected, output_type, answer_column, options
+            )
             name = given if isinstance(given, str) else model.model_id
             results.append(ModelResult(name, score, usage))
         return Comparison(results)
@@ -547,7 +557,8 @@ class DFlow:
         `answers` names where an example's right answer is found: a column, or a column per
         field. Every public method goes through here, so they all take the same options.
         """
-        return await self._send(*self._prepare(frame, prompt, output_type, answers, options))
+        spec, jobs = self._prepare(frame, prompt, output_type, answers, options)
+        return await self._send(spec, plan(spec, jobs))
 
     def _prepare(
         self,
@@ -583,11 +594,11 @@ class DFlow:
         return spec, shown.lead(build_jobs(frame, prompt))
 
     async def _send(
-        self, spec: MapSpec, jobs: Sequence[RowJob | Failed]
+        self, spec: MapSpec, planned: Sequence[Planned | Failed]
     ) -> tuple[list[RowResult], Usage]:
         meter = self._meter.call()
         try:
-            return await run_jobs(spec, jobs, meter), meter.used
+            return await run(spec, planned, meter), meter.used
         finally:
             self.last_run = meter.used
 
@@ -615,7 +626,7 @@ def _field_columns(output_type: type[BaseModel], prefix: str) -> dict[str, str]:
     return {field: prefix + field for field in output_type.model_fields}
 
 
-def _spread(jobs: list[RowJob], count: int) -> list[RowJob]:
+def _spread(jobs: list[T], count: int) -> list[T]:
     """Up to `count` jobs taken at even steps from first to last."""
     if len(jobs) <= count:
         return jobs

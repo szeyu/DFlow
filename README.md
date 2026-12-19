@@ -137,6 +137,7 @@ A few things to know:
 - Other text in braces is left as written, so a JSON example in a prompt needs no escaping:
   `prompt='Reply as {"label": "..."} for: {review}'`. To write a literal `{review}`, double the
   braces: `{{review}}`.
+- `{price:.2f}` or `{amount:,}` formats the value, as in a Python f-string.
 - Braces inside your data are never interpreted.
 - `map_column` returns a new DataFrame and leaves the input unchanged. Index and row order are
   kept.

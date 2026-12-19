@@ -4,7 +4,7 @@ import contextvars
 import random
 import sys
 import warnings
-from collections.abc import Coroutine, Iterator, Sequence
+from collections.abc import Coroutine, Generator, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -136,27 +136,75 @@ class _NotSent:
 _NOT_SENT = _NotSent()
 
 
-async def run_jobs(
-    spec: MapSpec, jobs: Sequence[RowJob | Failed], meter: CallMeter
-) -> list[RowResult]:
-    """Answer every job, or apply the error policy to the ones that cannot be answered.
+@dataclass(frozen=True, eq=False)
+class Planned:
+    """One row of a call's plan: its job, and how its answer will be come by."""
 
-    Each row that finishes is added to `meter` as it finishes, so what was paid for is known
-    even when the call ends by raising or by being interrupted.
+    job: RowJob
+    cache_key: str
+    """What the answer is stored under. With ask_repeats each repeat is its own question, so
+    it has its own entry."""
+    repeats: "Planned | None" = None
+    """The earlier row that asks exactly the same thing and whose answer this row takes."""
 
-    A job that arrives already failed (its cell could not be used) follows the same policy as
-    a failed model call, with two differences: under "raise" it is raised before any model call
-    is paid for, and if no row at all could be built that is a mistake in the setup, so it is
-    raised whatever the policy.
 
-    When a row raises, no further row is sent, but rows already with the model are left to
-    finish: they are paid for, so their answers are counted and cached before the error is
-    raised.
+def plan(spec: MapSpec, jobs: Sequence[RowJob | Failed]) -> list[Planned | Failed]:
+    """Decide, row by row, what a call will do. A run executes the plan and an estimate samples
+    from it, so the two cannot disagree about which rows are sent or what they are stored under.
+
+    A job that arrives already failed (its cell could not be used) is kept in the plan, with
+    two exceptions that raise here, before any model call is paid for: under "raise", and when
+    no row at all could be built, which is a mistake in the setup whatever the policy.
     """
     unusable = [job for job in jobs if isinstance(job, Failed)]
     if unusable and (spec.on_error == "raise" or len(unusable) == len(jobs)):
         _annotate(unusable[0].error, unusable[0].index)
         raise unusable[0].error
+    planned: list[Planned | Failed] = []
+    first_asking: dict[str, Planned] = {}
+    times_asked: dict[str, int] = {}
+    for job in jobs:
+        if isinstance(job, Failed):
+            planned.append(job)
+            continue
+        asked_before = times_asked.get(job.key, 0)
+        times_asked[job.key] = asked_before + 1
+        if asked_before and not spec.ask_repeats:
+            planned.append(Planned(job, job.key, repeats=first_asking[job.key]))
+            continue
+        key = f"{job.key}\x00repeat {asked_before}" if asked_before else job.key
+        planned.append(Planned(job, key))
+        first_asking.setdefault(job.key, planned[-1])  # type: ignore[arg-type]
+    return planned
+
+
+def to_send(spec: MapSpec, planned: Sequence[Planned | Failed]) -> list[Planned]:
+    """The rows of a plan the model would be called for: not repeats of an earlier row, and not
+    rows whose answer is already in the cache."""
+    cache = open_cache(spec)
+    return [
+        row
+        for row in planned
+        if isinstance(row, Planned)
+        and row.repeats is None
+        and (cache is None or cache.lookup(row.cache_key) is MISS)
+    ]
+
+
+async def run(
+    spec: MapSpec, planned: Sequence[Planned | Failed], meter: CallMeter
+) -> list[RowResult]:
+    """Answer every row of a plan, or apply the error policy to the ones that cannot be answered.
+
+    Each row that finishes is added to `meter` as it finishes, so what was paid for is known
+    even when the call ends by raising or by being interrupted.
+
+    A row that arrives already failed follows the same policy as a failed model call.
+
+    When a row raises, no further row is sent, but rows already with the model are left to
+    finish: they are paid for, so their answers are counted and cached before the error is
+    raised.
+    """
     batching = _batching() if spec.batch else None
     agent: Agent[None, Any] = Agent(
         spec.model,
@@ -166,10 +214,10 @@ async def run_jobs(
     )
     # A batch wants every row queued at once, so the cap on calls in flight does not apply,
     # and it resubmits failed requests itself, so dflow does not retry on top of that.
-    gate = asyncio.Semaphore(max(len(jobs), 1) if batching else spec.concurrency)
+    gate = asyncio.Semaphore(max(len(planned), 1) if batching else spec.concurrency)
     retries = 0 if batching else spec.max_retries
     cache = open_cache(spec)
-    progress = open_progress(len(jobs), spec.progress)
+    progress = open_progress(len(planned), spec.progress)
     stopped_by: Exception | None = None
 
     async def ask(job: RowJob, cache_key: str) -> RowResult | _NotSent:
@@ -227,21 +275,18 @@ async def run_jobs(
         return job
 
     tasks: list[asyncio.Task[RowResult | _NotSent]] = []
-    first_asking: dict[str, asyncio.Task[RowResult | _NotSent]] = {}
-    times_asked: dict[str, int] = {}
+    asking: dict[int, asyncio.Task[RowResult | _NotSent]] = {}
     try:
         async with batching or contextlib.nullcontext(), asyncio.TaskGroup() as group:
-            for job in jobs:
-                if isinstance(job, Failed):
-                    tasks.append(group.create_task(finish(passed_on(job))))
-                    continue
-                asked_before = times_asked.get(job.key, 0)
-                times_asked[job.key] = asked_before + 1
-                if asked_before and not spec.ask_repeats:
-                    tasks.append(group.create_task(finish(repeat(job, first_asking[job.key]))))
-                    continue
-                tasks.append(group.create_task(finish(ask(job, _cache_key(job, asked_before)))))
-                first_asking.setdefault(job.key, tasks[-1])
+            for row in planned:
+                if isinstance(row, Failed):
+                    tasks.append(group.create_task(finish(passed_on(row))))
+                elif row.repeats is not None:
+                    earlier = asking[id(row.repeats)]
+                    tasks.append(group.create_task(finish(repeat(row.job, earlier))))
+                else:
+                    tasks.append(group.create_task(finish(ask(row.job, row.cache_key))))
+                    asking[id(row)] = tasks[-1]
     finally:
         progress.close()
     if stopped_by is not None:
@@ -249,30 +294,6 @@ async def run_jobs(
     results = [result for task in tasks if not isinstance(result := task.result(), _NotSent)]
     _warn_failures(results)
     return results
-
-
-def _cache_key(job: RowJob, asked_before: int) -> str:
-    """With ask_repeats each repeat is its own question, so it gets its own cache entry."""
-    return f"{job.key}\x00repeat {asked_before}" if asked_before else job.key
-
-
-def to_send(spec: MapSpec, jobs: Sequence[RowJob | Failed]) -> list[RowJob]:
-    """The jobs a run would call the model for: not repeats of an earlier row, unless the spec
-    asks for those, and not rows whose answer is already in the cache."""
-    cache = open_cache(spec)
-    times_asked: dict[str, int] = {}
-    sending: list[RowJob] = []
-    for job in jobs:
-        if isinstance(job, Failed):
-            continue
-        asked_before = times_asked.get(job.key, 0)
-        times_asked[job.key] = asked_before + 1
-        if asked_before and not spec.ask_repeats:
-            continue
-        if cache is not None and cache.lookup(_cache_key(job, asked_before)) is not MISS:
-            continue
-        sending.append(job)
-    return sending
 
 
 def _batching() -> BatchModelRequests:
@@ -358,7 +379,7 @@ _CALLED_FROM: contextvars.ContextVar[tuple[str, int] | None] = contextvars.Conte
 
 
 @contextlib.contextmanager
-def called_from(filename: str, line: int) -> Iterator[None]:
+def called_from(filename: str, line: int) -> Generator[None, None, None]:
     """Name the caller's line for a call that runs on another thread, where the stack no longer
     leads back to it."""
     token = _CALLED_FROM.set((filename, line))
