@@ -266,8 +266,22 @@ flow = DFlow(model="openai:gpt-6-luna", concurrency=4)
 df = flow.map_column(df, prompt="Summarise: {review}", output_column="summary", concurrency=2)
 ```
 
-The cap is on simultaneous calls. It does not limit calls per minute, so lower it if your
-provider rate-limits you.
+The cap is on simultaneous calls. It does not limit calls per minute.
+
+## Rate limits and retries
+
+When a provider answers with a rate-limit, overload, server or connection error, DFlow waits and
+tries that row again, up to `max_retries` times (default 3). It waits for as long as the provider
+asks, or backs off exponentially when the provider gives no time. A row keeps its concurrency
+slot while it waits, so a rate-limited run slows down by itself.
+
+```python
+flow = DFlow(model="openai:gpt-6-luna", max_retries=5)
+df = flow.map_column(df, prompt="Summarise: {review}", output_column="summary", max_retries=0)
+```
+
+`max_retries=0` turns retrying off. A row that still fails after the last retry is handled by
+`on_error`. An exhausted quota is not retried, because waiting does not fix it.
 
 ## When a row fails
 

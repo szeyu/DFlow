@@ -20,6 +20,9 @@ class DFlow:
         model: A Pydantic AI model string such as ``"openai:gpt-6-luna"``, or a Pydantic AI
             ``Model`` object. API keys are read from the provider's usual environment variable.
         concurrency: Maximum number of model calls in flight at once. Each call can override it.
+        max_retries: How many times a row is tried again after a rate-limit, overload, server or
+            connection error, waiting between tries. 0 turns retrying off. Each call can
+            override it.
         api_keys: Optional keys by model-string prefix, e.g. ``{"anthropic": "sk-..."}``, used
             instead of the environment variable for that provider.
     """
@@ -29,11 +32,14 @@ class DFlow:
         model: Model | str,
         *,
         concurrency: int = 8,
+        max_retries: int = 3,
         api_keys: Mapping[str, str] | None = None,
     ) -> None:
         _check_concurrency(concurrency)
+        _check_max_retries(max_retries)
         self.model = model
         self.concurrency = concurrency
+        self.max_retries = max_retries
         self.api_keys = dict(api_keys or {})
 
     def map_column(
@@ -47,6 +53,7 @@ class DFlow:
         on_error: ErrorPolicy = "raise",
         model: Model | str | None = None,
         concurrency: int | None = None,
+        max_retries: int | None = None,
     ) -> pd.DataFrame:
         """Return a copy of ``df`` with ``output_column`` filled by one model call per row.
 
@@ -69,6 +76,7 @@ class DFlow:
                 on_error=on_error,
                 model=model,
                 concurrency=concurrency,
+                max_retries=max_retries,
             )
         )
 
@@ -82,6 +90,7 @@ class DFlow:
         on_error: ErrorPolicy = "raise",
         model: Model | str | None = None,
         concurrency: int | None = None,
+        max_retries: int | None = None,
         prefix: str = "",
     ) -> pd.DataFrame:
         """Return a copy of ``df`` with one new column per field of the pydantic ``output_type``.
@@ -98,6 +107,7 @@ class DFlow:
                 on_error=on_error,
                 model=model,
                 concurrency=concurrency,
+                max_retries=max_retries,
                 prefix=prefix,
             )
         )
@@ -113,9 +123,12 @@ class DFlow:
         on_error: ErrorPolicy = "raise",
         model: Model | str | None = None,
         concurrency: int | None = None,
+        max_retries: int | None = None,
     ) -> pd.DataFrame:
         """Async version of ``map_column``, for notebooks and other running event loops."""
-        spec = self._spec(prompt, output_type, system_prompt, on_error, model, concurrency)
+        spec = self._spec(
+            prompt, output_type, system_prompt, on_error, model, concurrency, max_retries
+        )
         return attach_column(df, output_column, await _run(df, spec))
 
     async def amap_columns(
@@ -128,6 +141,7 @@ class DFlow:
         on_error: ErrorPolicy = "raise",
         model: Model | str | None = None,
         concurrency: int | None = None,
+        max_retries: int | None = None,
         prefix: str = "",
     ) -> pd.DataFrame:
         """Async version of ``map_columns``, for notebooks and other running event loops."""
@@ -136,7 +150,9 @@ class DFlow:
                 "map_columns needs output_type to be a pydantic BaseModel subclass; "
                 "use map_column for a single value."
             )
-        spec = self._spec(prompt, output_type, system_prompt, on_error, model, concurrency)
+        spec = self._spec(
+            prompt, output_type, system_prompt, on_error, model, concurrency, max_retries
+        )
         return attach_fields(df, output_type, await _run(df, spec), prefix)
 
     def _spec(
@@ -147,18 +163,22 @@ class DFlow:
         on_error: ErrorPolicy,
         model: Model | str | None,
         concurrency: int | None,
+        max_retries: int | None,
     ) -> MapSpec:
         """Check one call's settings and fill in this instance's defaults."""
         if on_error not in get_args(ErrorPolicy):
             raise ValueError(f"on_error must be 'raise' or 'null', got {on_error!r}")
         if concurrency is not None:
             _check_concurrency(concurrency)
+        if max_retries is not None:
+            _check_max_retries(max_retries)
         return MapSpec(
             prompt=prompt,
             model=resolve_model(model if model is not None else self.model, self.api_keys),
             system_prompt=system_prompt,
             output_type=output_type,
             concurrency=concurrency if concurrency is not None else self.concurrency,
+            max_retries=max_retries if max_retries is not None else self.max_retries,
             on_error=on_error,
         )
 
@@ -172,6 +192,11 @@ async def _run(df: pd.DataFrame, spec: MapSpec) -> list[RowResult]:
 def _check_concurrency(concurrency: int) -> None:
     if concurrency < 1:
         raise ValueError("concurrency must be at least 1")
+
+
+def _check_max_retries(max_retries: int) -> None:
+    if max_retries < 0:
+        raise ValueError("max_retries must be 0 or more")
 
 
 def _refuse_running_loop(async_name: str) -> None:
