@@ -186,15 +186,22 @@ async def run(
                     _annotate(exc, job.index)
                     stopped_by = exc
                 return _NOT_SENT
-        if cache is not None:
-            cache.store(cache_key, run.output)
-        return Answered(
+        answered = Answered(
             job.index,
             run.output,
             run.usage.input_tokens,
             run.usage.output_tokens,
             cost=run.usage.cost,
         )
+        if cache is not None:
+            try:
+                cache.store(cache_key, run.output)
+            except OSError as exc:
+                # The row is paid for, so it is still counted; the call stops like any other
+                # error that would hit every row, such as a full disk.
+                if stopped_by is None:
+                    stopped_by = exc
+        return answered
 
     async def repeat(
         job: RowJob, first: asyncio.Task[RowResult | _NotSent]
