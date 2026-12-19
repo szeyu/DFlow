@@ -35,6 +35,8 @@ class DFlow:
         cache: Path of a file to keep answers in. A row whose model, system prompt, output
             type and rendered prompt match a stored answer is not sent again, so an interrupted
             run can be rerun and only the missing rows are asked. Off by default.
+        progress: Show how many rows are finished while a call runs: a tqdm bar when tqdm is
+            installed, plain lines on stderr otherwise. Each call can override it.
         api_keys: Optional keys by model-string prefix, e.g. ``{"anthropic": "sk-..."}``, used
             instead of the environment variable for that provider.
 
@@ -50,6 +52,7 @@ class DFlow:
         concurrency: int = 8,
         max_retries: int = 3,
         cache: str | os.PathLike[str] | None = None,
+        progress: bool = False,
         api_keys: Mapping[str, str] | None = None,
     ) -> None:
         _check_concurrency(concurrency)
@@ -58,6 +61,7 @@ class DFlow:
         self.concurrency = concurrency
         self.max_retries = max_retries
         self.cache = Path(cache) if cache is not None else None
+        self.progress = progress
         self.api_keys = dict(api_keys or {})
         self.last_run = Usage()
         self.usage = Usage()
@@ -74,6 +78,7 @@ class DFlow:
         model: Model | str | None = None,
         concurrency: int | None = None,
         max_retries: int | None = None,
+        progress: bool | None = None,
     ) -> FrameT:
         """Return a copy of ``df`` with ``output_column`` filled by one model call per row.
 
@@ -97,6 +102,7 @@ class DFlow:
                 model=model,
                 concurrency=concurrency,
                 max_retries=max_retries,
+                progress=progress,
             )
         )
 
@@ -111,6 +117,7 @@ class DFlow:
         model: Model | str | None = None,
         concurrency: int | None = None,
         max_retries: int | None = None,
+        progress: bool | None = None,
         prefix: str = "",
     ) -> FrameT:
         """Return a copy of ``df`` with one new column per field of the pydantic ``output_type``.
@@ -128,6 +135,7 @@ class DFlow:
                 model=model,
                 concurrency=concurrency,
                 max_retries=max_retries,
+                progress=progress,
                 prefix=prefix,
             )
         )
@@ -144,11 +152,12 @@ class DFlow:
         model: Model | str | None = None,
         concurrency: int | None = None,
         max_retries: int | None = None,
+        progress: bool | None = None,
     ) -> FrameT:
         """Async version of ``map_column``, for notebooks and other running event loops."""
         frame = adapt(df)
         spec = self._spec(
-            prompt, output_type, system_prompt, on_error, model, concurrency, max_retries
+            prompt, output_type, system_prompt, on_error, model, concurrency, max_retries, progress
         )
         return frame.with_columns(column_cells(output_column, await self._run(frame, spec)))
 
@@ -163,6 +172,7 @@ class DFlow:
         model: Model | str | None = None,
         concurrency: int | None = None,
         max_retries: int | None = None,
+        progress: bool | None = None,
         prefix: str = "",
     ) -> FrameT:
         """Async version of ``map_columns``, for notebooks and other running event loops."""
@@ -173,7 +183,7 @@ class DFlow:
                 "use map_column for a single value."
             )
         spec = self._spec(
-            prompt, output_type, system_prompt, on_error, model, concurrency, max_retries
+            prompt, output_type, system_prompt, on_error, model, concurrency, max_retries, progress
         )
         return frame.with_columns(field_cells(output_type, await self._run(frame, spec), prefix))
 
@@ -186,6 +196,7 @@ class DFlow:
         model: Model | str | None,
         concurrency: int | None,
         max_retries: int | None,
+        progress: bool | None,
     ) -> MapSpec:
         """Check one call's settings and fill in this instance's defaults."""
         if on_error not in get_args(ErrorPolicy):
@@ -203,6 +214,7 @@ class DFlow:
             max_retries=max_retries if max_retries is not None else self.max_retries,
             on_error=on_error,
             cache=self.cache,
+            progress=progress if progress is not None else self.progress,
         )
 
     async def _run(self, frame: Frame, spec: MapSpec) -> list[RowResult]:

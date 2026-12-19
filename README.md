@@ -283,6 +283,23 @@ df = flow.map_column(df, prompt="Summarise: {review}", output_column="summary", 
 
 The cap is on simultaneous calls. It does not limit calls per minute.
 
+## Progress
+
+Turn on `progress` to watch a long run. It can be set for every call or for one.
+
+```python
+flow = DFlow(model="openai:gpt-6-luna", progress=True)
+df = flow.map_column(df, prompt="Summarise: {review}", output_column="summary")
+```
+
+```text
+DFlow: 100%|██████████| 20/20 [00:03<00:00,  6.59row/s]
+```
+
+The bar comes from [tqdm](https://github.com/tqdm/tqdm) when you have it installed, and it
+works in notebooks too. Without tqdm you get a plain line about every tenth of the way, such
+as `DFlow: 10/20 rows`.
+
 ## Rate limits and retries
 
 When a provider answers with a rate-limit, overload, server or connection error, DFlow waits and
