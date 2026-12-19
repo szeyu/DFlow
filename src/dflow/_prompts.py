@@ -12,8 +12,7 @@ Braces in a template follow three rules:
 import difflib
 from dataclasses import dataclass
 
-import pandas as pd
-
+from dflow._frames import Frame
 from dflow._runner import RowJob
 
 # A brace group holding any of these is prose or JSON, never a column reference.
@@ -29,15 +28,14 @@ class _Field:
 _Part = str | _Field
 
 
-def build_jobs(df: pd.DataFrame, template: str) -> list[RowJob]:
+def build_jobs(frame: Frame, template: str) -> list[RowJob]:
     """One job per row, or ValueError if the template names a column that does not exist."""
-    by_name = {str(c): c for c in df.columns}
-    parts = _parse(template, frozenset(by_name))
+    parts = _parse(template, frozenset(frame.columns))
     used = dict.fromkeys(part.column for part in parts if isinstance(part, _Field))
-    values = {name: df[by_name[name]].tolist() for name in used}
+    values = {name: frame.values(name) for name in used}
     return [
         RowJob(index=i, prompt="".join(_render(part, values, i) for part in parts))
-        for i in range(len(df))
+        for i in range(frame.height)
     ]
 
 
@@ -45,16 +43,8 @@ def _render(part: _Part, values: dict[str, list[object]], row: int) -> str:
     if isinstance(part, str):
         return part
     value = values[part.column][row]
-    if _is_missing(value):
-        # An empty cell goes into the prompt as empty text, not as the word 'nan' or 'None'.
-        return ""
-    return format(value, part.spec)
-
-
-def _is_missing(value: object) -> bool:
-    if value is None or value is pd.NA or value is pd.NaT:
-        return True
-    return isinstance(value, float) and value != value
+    # An empty cell goes into the prompt as empty text, not as the word 'nan' or 'None'.
+    return "" if value is None else format(value, part.spec)
 
 
 def _parse(text: str, known: frozenset[str]) -> list[_Part]:

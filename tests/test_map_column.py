@@ -459,3 +459,12 @@ def test_format_spec_and_column_names_with_spaces() -> None:
     df = pd.DataFrame({"unit price": [1.5, float("nan")]})
 
     assert prompts_sent(df, "costs {unit price:.2f}") == ["costs 1.50", "costs "]
+
+
+def test_unsupported_frame_type_is_rejected() -> None:
+    with pytest.raises(TypeError, match="pandas or polars DataFrame"):
+        DFlow(model="test").map_column(
+            [{"review": "a"}],  # type: ignore[arg-type]
+            prompt="{review}",
+            output_column="x",
+        )

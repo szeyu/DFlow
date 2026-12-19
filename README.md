@@ -140,6 +140,21 @@ A few things to know:
 - `system_prompt="..."` sets instructions for every row, and `model=` on a call overrides the
   default for that call.
 
+## pandas and polars
+
+Pass either kind of DataFrame and you get the same kind back. Everything on this page works the
+same way for both.
+
+```python
+import polars as pl
+
+df = pl.DataFrame({"review": ["The food was amazing!", "Service was slow."]})
+df = flow.map_column(df, prompt="Summarise: {review}", output_column="summary")
+```
+
+A polars `LazyFrame` has to be collected first, with `.collect()`. Polars is not installed by
+DFlow; it uses the one you already have.
+
 ## Typed output
 
 Free text is hard to use as data. In the output above, each answer is a full sentence, and the

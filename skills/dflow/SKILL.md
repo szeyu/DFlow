@@ -1,6 +1,6 @@
 ---
 name: dflow
-description: Write correct code with the dflow library, which adds LLM-generated columns to a pandas DataFrame (one model call per row, prompt template over other columns). Use when a task asks to label, classify, extract, summarise, translate or score DataFrame rows with an LLM, or when code imports dflow.
+description: Write correct code with the dflow library, which adds LLM-generated columns to a pandas or polars DataFrame (one model call per row, prompt template over other columns). Use when a task asks to label, classify, extract, summarise, translate or score DataFrame rows with an LLM, or when code imports dflow.
 ---
 
 # dflow
@@ -52,6 +52,8 @@ out = flow.map_column(
 - A placeholder that is not a column raises `ValueError` before any model call.
 - `df` is the only positional argument; everything else is keyword-only.
 - It returns a new DataFrame. The input is not modified; index and row order are kept.
+- `df` can be a pandas or a polars DataFrame; the result is the same kind. A polars
+  `LazyFrame` must be collected first with `.collect()`.
   Always assign the result: `df = flow.map_column(df, ...)`.
 - `system_prompt="..."` sets the instructions for every row.
 - `model=` on a call overrides the instance default for that call; so does `concurrency=`.

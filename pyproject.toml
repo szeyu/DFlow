@@ -1,13 +1,13 @@
 [project]
 name = "dflow-llm"
 version = "0.1.1"
-description = "Add LLM-generated columns to a pandas DataFrame, one model call per row, from a prompt template."
+description = "Add LLM-generated columns to a pandas or polars DataFrame, one model call per row, with typed answers."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 authors = [{ name = "szeyu" }]
 requires-python = ">=3.11"
-keywords = ["pandas", "dataframe", "llm", "pydantic-ai"]
+keywords = ["pandas", "polars", "dataframe", "llm", "pydantic-ai"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
@@ -30,7 +30,13 @@ all = ["dflow-llm[openai,anthropic,google,openrouter,typesafe]"]
 Repository = "https://github.com/szeyu/DFlow"
 
 [dependency-groups]
-dev = ["pytest>=8", "pytest-asyncio>=1", "ruff>=0.8", "python-dotenv>=1"]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=1",
+    "ruff>=0.8",
+    "python-dotenv>=1",
+    "polars>=1",
+]
 
 [build-system]
 requires = ["hatchling"]
