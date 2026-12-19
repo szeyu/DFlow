@@ -82,10 +82,21 @@ def _parser() -> argparse.ArgumentParser:
         help="leave a failed row empty and carry on; by default the first failure stops the run",
     )
     run.add_argument("--quiet", action="store_true", help="do not show progress")
+    run.add_argument(
+        "--preview",
+        action="store_true",
+        help="print the prompts for the first three rows and stop; no model is called",
+    )
     return parser
 
 
 def _run(args: argparse.Namespace) -> int:
+    if args.preview:
+        frame = _handler(_READERS, args.input)(args.input)
+        for shown in DFlow(model=args.model or "test").preview(frame, prompt=args.prompt):
+            print(shown)
+            print("---")
+        return 0
     if args.model is None:
         _fail("no model given. Pass --model or set the DFLOW_MODEL environment variable.")
     if args.type and args.labels:

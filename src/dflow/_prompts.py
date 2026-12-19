@@ -33,16 +33,18 @@ _Part = str | _Field
 T = TypeVar("T")
 
 
-def build_jobs(frame: Frame, template: str) -> list[RowJob | Failed]:
+def build_jobs(frame: Frame, template: str, limit: int | None = None) -> list[RowJob | Failed]:
     """One job per row, or ValueError if the template names a column that does not exist.
 
     A row whose cell cannot be used (a missing image file, a value its format spec rejects)
-    comes back as `Failed`, so the caller's error policy decides what happens to it.
+    comes back as `Failed`, so the caller's error policy decides what happens to it. `limit`
+    stops after that many rows.
     """
     parts = _parse(template, frozenset(frame.columns))
     used = dict.fromkeys(part.column for part in parts if isinstance(part, _Field))
     values = {name: frame.values(name) for name in used}
-    return [_job(row, parts, values) for row in range(frame.height)]
+    rows = frame.height if limit is None else min(frame.height, limit)
+    return [_job(row, parts, values) for row in range(rows)]
 
 
 def _job(row: int, parts: list[_Part], values: dict[str, list[object]]) -> RowJob | Failed:

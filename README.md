@@ -146,6 +146,24 @@ A few things to know:
 - `system_prompt="..."` sets instructions for every row, and `model=` on a call overrides the
   default for that call.
 
+## Checking a prompt first
+
+`preview` shows what the first rows would send, without calling a model, so a wrong prompt
+costs nothing.
+
+```python
+for prompt in flow.preview(df, prompt="Summarise in five words: {review}"):
+    print(prompt)
+```
+
+```text
+Summarise in five words: The food was amazing!
+Summarise in five words: Service was slow.
+```
+
+It shows three rows unless you pass `n=`. On the command line, add `--preview` to a
+`dflow run` command.
+
 ## pandas and polars
 
 Pass either kind of DataFrame and you get the same kind back. Everything on this page works the

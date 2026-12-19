@@ -11,7 +11,7 @@ from pydantic_ai.models import Model
 from dflow._frames import Frame, adapt
 from dflow._models import resolve_model
 from dflow._prompts import build_jobs
-from dflow._rows import RowResult, column_cells, field_cells
+from dflow._rows import RowJob, RowResult, column_cells, field_cells
 from dflow._runner import (
     ErrorPolicy,
     MapSpec,
@@ -243,6 +243,17 @@ class DFlow:
     map_column = _blocking(amap_column)
     map_columns = _blocking(amap_columns)
     filter = _blocking(afilter)
+
+    def preview(self, df: Any, *, prompt: str, n: int = 3) -> list[str]:
+        """The prompts the first ``n`` rows would send, without calling a model.
+
+        Use it to check a prompt before paying for a run. An image is shown as a short
+        ``<image ...>`` tag, and a row whose cell cannot be used shows the reason.
+        """
+        return [
+            job.key if isinstance(job, RowJob) else f"<row {job.index} cannot be sent: {job.error}>"
+            for job in build_jobs(adapt(df), prompt, limit=n)
+        ]
 
     def _spec(
         self,
