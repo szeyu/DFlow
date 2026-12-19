@@ -1,8 +1,9 @@
 from decimal import Decimal
+from typing import Any
 
 import pandas as pd
 import pytest
-from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart
+from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.usage import RequestUsage
 
@@ -15,7 +16,7 @@ def metered_model(cost: str | None = None) -> tuple[FunctionModel, list[int]]:
 
     def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         calls.append(1)
-        price = {} if cost is None else {"cost": Decimal(cost)}
+        price: dict[str, Any] = {} if cost is None else {"cost": Decimal(cost)}
         return ModelResponse(
             parts=[TextPart("ok")], usage=RequestUsage(input_tokens=10, output_tokens=2, **price)
         )
@@ -66,7 +67,9 @@ def test_the_sample_is_spread_over_the_frame_and_its_size_can_be_set() -> None:
     seen: list[str] = []
 
     def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-        seen.append(str(messages[0].parts[-1].content))
+        seen.append(
+            str(next(p.content for p in messages[0].parts if isinstance(p, UserPromptPart)))
+        )
         return ModelResponse(parts=[TextPart("ok")])
 
     DFlow(model=FunctionModel(respond), concurrency=1).estimate(

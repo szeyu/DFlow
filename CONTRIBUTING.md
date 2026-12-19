@@ -8,6 +8,7 @@ Requires [uv](https://docs.astral.sh/uv/) and [just](https://just.systems/).
 just setup          # create .venv with dev tools (no provider SDKs)
 just test           # offline tests; never makes a real call
 just lint           # ruff check + format check
+just typecheck      # pyright over the library, tests, examples and scripts
 just fmt            # apply ruff fixes and formatting
 just example test   # run the skill examples offline; `just example` uses a real model
 just smoke          # one real model call; needs a key in the environment or .env

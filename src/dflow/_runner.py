@@ -225,6 +225,11 @@ async def run(
     async def passed_on(job: Failed) -> RowResult:
         return job
 
+    if cache is not None and any(
+        isinstance(row, Planned) and row.repeats is None and cache.lookup(row.cache_key) is MISS
+        for row in planned
+    ):
+        cache.require_writable()
     tasks: list[asyncio.Task[RowResult | _NotSent]] = []
     asking: dict[int, asyncio.Task[RowResult | _NotSent]] = {}
     try:

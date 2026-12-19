@@ -41,5 +41,5 @@ tickets = pd.DataFrame(
 flow = DFlow(model=os.environ.get("DFLOW_MODEL", "openai:gpt-6-luna"))
 out = flow.map_columns(tickets, prompt="{ticket}", output_type=Triage)
 
-for row in out.itertuples():
-    print(f"{row.action:9} {row.ticket}\n          {row.reason}\n")
+for ticket, action, reason in zip(out["ticket"], out["action"], out["reason"], strict=True):
+    print(f"{action:9} {ticket}\n          {reason}\n")

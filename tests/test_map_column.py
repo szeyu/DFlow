@@ -2,7 +2,7 @@ import asyncio
 import re
 import sys
 from collections.abc import Callable
-from typing import Literal
+from typing import Any, Literal
 
 import pandas as pd
 import pytest
@@ -382,7 +382,7 @@ def test_decision_model_question_error_points_to_system_prompt() -> None:
     assert any("system_prompt=" in note for note in caught.value.__notes__)
 
 
-def peak_in_flight(flow: DFlow, rows: int, **call: int) -> int:
+def peak_in_flight(flow: DFlow, rows: int, **call: Any) -> int:
     in_flight = 0
     peak = 0
 

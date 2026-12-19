@@ -1,3 +1,5 @@
+from typing import Any
+
 import pandas as pd
 import pytest
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, UserPromptPart
@@ -44,7 +46,7 @@ def test_batch_sends_all_rows_together_whatever_the_concurrency() -> None:
     batches: list[object] = []
     real_submit = BatchPool._submit  # type: ignore[attr-defined]
 
-    async def counting_submit(self: BatchPool, queue: object) -> None:
+    async def counting_submit(self: BatchPool, queue: Any) -> None:
         batches.append(queue)
         await real_submit(self, queue)
 

@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from typing import Literal
 
 import pandas as pd
@@ -10,7 +11,7 @@ from dflow import DFlow, Score
 Sentiment = Literal["positive", "negative", "neutral"]
 
 
-def guesser(answers: dict[str, object]) -> tuple[FunctionModel, list[str]]:
+def guesser(answers: Mapping[str, object]) -> tuple[FunctionModel, list[str]]:
     """Answers each review from a lookup; raises for a review that is not in it."""
     seen: list[str] = []
 

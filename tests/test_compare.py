@@ -1,4 +1,5 @@
 from decimal import Decimal
+from typing import Any
 
 import pandas as pd
 import pytest
@@ -15,7 +16,7 @@ def fixed(answer: str, cost: str | None, name: str) -> FunctionModel:
     """Answers every row with `answer`, at `cost` dollars a call when given."""
 
     def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-        price = {} if cost is None else {"cost": Decimal(cost)}
+        price: dict[str, Any] = {} if cost is None else {"cost": Decimal(cost)}
         return ModelResponse(
             parts=[TextPart(answer)], usage=RequestUsage(input_tokens=10, output_tokens=2, **price)
         )

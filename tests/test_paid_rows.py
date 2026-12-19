@@ -76,10 +76,16 @@ async def test_two_calls_at_once_share_one_budget() -> None:
 
 
 async def _both(flow: DFlow) -> list[object]:
-    return await asyncio.gather(
-        flow.amap_column(DF.head(3), prompt="first {review}", output_column="x", on_error="null"),
-        flow.amap_column(DF.head(3), prompt="second {review}", output_column="x", on_error="null"),
-        return_exceptions=True,
+    return list(
+        await asyncio.gather(
+            flow.amap_column(
+                DF.head(3), prompt="first {review}", output_column="x", on_error="null"
+            ),
+            flow.amap_column(
+                DF.head(3), prompt="second {review}", output_column="x", on_error="null"
+            ),
+            return_exceptions=True,
+        )
     )
 
 
