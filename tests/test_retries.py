@@ -107,3 +107,49 @@ def test_backs_off_when_the_provider_gives_no_retry_after() -> None:
 
     assert out["x"].tolist() == ["ok"]
     assert len(calls) == 2
+
+
+@pytest.fixture
+def waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """Record every wait of a second or more instead of sleeping through it."""
+    import asyncio
+
+    recorded: list[float] = []
+    real_sleep = asyncio.sleep
+
+    async def fake_sleep(delay: float, *args: object) -> None:
+        if delay > 0:
+            recorded.append(delay)
+        await real_sleep(0)
+
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    return recorded
+
+
+def test_waits_as_long_as_the_provider_asks(waits: list[float]) -> None:
+    error = ModelRateLimitError("fake-model", "slow down", retry_after=7)
+    model, _calls = flaky_model(failures=2, error=error)
+
+    DFlow(model=model).map_column(ROW, prompt="{review}", output_column="x")
+
+    assert waits == [7, 7]
+
+
+def test_a_very_long_retry_after_is_capped_at_a_minute(waits: list[float]) -> None:
+    error = ModelRateLimitError("fake-model", "slow down", retry_after=3600)
+    model, _calls = flaky_model(failures=1, error=error)
+
+    DFlow(model=model).map_column(ROW, prompt="{review}", output_column="x")
+
+    assert waits == [60]
+
+
+def test_backoff_doubles_and_stops_growing_at_thirty_seconds(waits: list[float]) -> None:
+    error = ModelRateLimitError("fake-model", "slow down")
+    model, _calls = flaky_model(failures=7, error=error)
+
+    DFlow(model=model, max_retries=7).map_column(ROW, prompt="{review}", output_column="x")
+
+    ceilings = [1, 2, 4, 8, 16, 30, 30]
+    assert len(waits) == 7
+    assert all(top / 2 <= wait <= top for wait, top in zip(waits, ceilings, strict=True))

@@ -16,7 +16,7 @@ from typing import TypeVar
 
 from dflow._frames import Frame
 from dflow._images import Image, open_image
-from dflow._runner import RowJob
+from dflow._rows import Failed, RowJob
 
 # A brace group holding any of these is prose or JSON, never a column reference.
 _LITERAL_CHARS = frozenset("\"'{},\n")
@@ -33,19 +33,23 @@ _Part = str | _Field
 T = TypeVar("T")
 
 
-def build_jobs(frame: Frame, template: str) -> list[RowJob]:
-    """One job per row, or ValueError if the template names a column that does not exist."""
+def build_jobs(frame: Frame, template: str) -> list[RowJob | Failed]:
+    """One job per row, or ValueError if the template names a column that does not exist.
+
+    A row whose cell cannot be used (a missing image file, a value its format spec rejects)
+    comes back as `Failed`, so the caller's error policy decides what happens to it.
+    """
     parts = _parse(template, frozenset(frame.columns))
     used = dict.fromkeys(part.column for part in parts if isinstance(part, _Field))
     values = {name: frame.values(name) for name in used}
     return [_job(row, parts, values) for row in range(frame.height)]
 
 
-def _job(row: int, parts: list[_Part], values: dict[str, list[object]]) -> RowJob:
+def _job(row: int, parts: list[_Part], values: dict[str, list[object]]) -> RowJob | Failed:
     try:
         pieces = [_render(part, values, row) for part in parts]
     except (OSError, TypeError, ValueError) as exc:
-        raise type(exc)(f"row {row} (0-based position): {exc}") from exc
+        return Failed(row, exc)
     images = [piece for piece in pieces if isinstance(piece, Image)]
     if not images:
         text = "".join(piece for piece in pieces if isinstance(piece, str))

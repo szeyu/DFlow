@@ -402,6 +402,9 @@ your provider's current prices to get the cost.
 df = flow.map_column(df, prompt="{review}", output_column="summary", on_error="null")
 ```
 
+A cell that cannot be used, such as a missing image file, counts as a failed row too. With
+`"raise"` it is reported before any model call is paid for.
+
 A setup mistake is raised with either setting, because it would fail every row the same way.
 That covers an output type the model does not support, a rejected API key and an unknown model
 name.

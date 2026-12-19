@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from dflow._runner import Answered, Failed, RowResult
+from dflow._rows import Answered, Failed, RowResult
 
 
 @dataclass(frozen=True)

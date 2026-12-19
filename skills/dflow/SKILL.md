@@ -255,5 +255,5 @@ out = DFlow(model=FunctionModel(respond)).map_column(df, prompt="{review}", outp
 
 Runnable scripts in `examples/`: `basic_sentiment.py`, `typed_labels.py`, `multi_column.py`,
 `decision_model.py`, `polars_frame.py`, `resume_long_run.py`,
-`image_column.py`.
+`image_column.py`, `two_models.py`.
 Set `DFLOW_MODEL=test` to run them offline.
