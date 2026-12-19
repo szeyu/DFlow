@@ -155,6 +155,39 @@ df = flow.map_column(df, prompt="Summarise: {review}", output_column="summary")
 A polars `LazyFrame` has to be collected first, with `.collect()`. Polars is not installed by
 DFlow; it uses the one you already have.
 
+## Images
+
+Write `{column:image}` where a picture should go in the prompt. A cell can hold a file path, a
+web address or the image's bytes.
+
+```python
+products = pd.DataFrame(
+    {
+        "item": ["mug", "plate"],
+        "photo": ["photos/mug.png", "https://example.com/plate.jpg"],
+    }
+)
+
+products = flow.map_column(
+    products,
+    prompt="This is the {item}: {photo:image} What colour is it?",
+    output_column="colour",
+    output_type=Literal["red", "green", "blue", "yellow"],
+)
+```
+
+```text
+    item colour
+0    mug    red
+1  plate   blue
+```
+
+- The model has to be one that accepts images. Decision models such as Jev only judge text and
+  say so.
+- A missing file is reported with its row number before any model call.
+- A row with an empty cell is sent as text alone.
+- Files are read one row at a time, so a large frame of photos is never all in memory.
+
 ## Typed output
 
 Free text is hard to use as data. In the output above, each answer is a full sentence, and the
@@ -397,6 +430,21 @@ DFlow passes it to Pydantic AI unchanged. Model names change often; check the
 
 To pass a key in code instead of the environment, key it by the model-string prefix:
 `DFlow(model="anthropic:claude-haiku-5-5", api_keys={"anthropic": "sk-..."})`.
+
+### Using a different server
+
+To send requests to a gateway or a self-hosted server, set `OPENAI_BASE_URL`,
+`ANTHROPIC_BASE_URL` or `TYPESAFE_BASE_URL` in the environment. For anything else, including any
+server that speaks the OpenAI protocol (vLLM, LM Studio and the like), build the model yourself
+and pass it in:
+
+```python
+from pydantic_ai.models.openai import OpenAIChatModel
+from pydantic_ai.providers.openai import OpenAIProvider
+
+server = OpenAIProvider(base_url="http://localhost:8000/v1", api_key="not-needed")
+flow = DFlow(model=OpenAIChatModel("my-model", provider=server))
+```
 
 Pydantic AI prints a startup banner in the terminal. Set `PYDANTIC_AI_NO_BANNER=1` to hide it.
 
