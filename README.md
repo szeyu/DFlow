@@ -203,18 +203,17 @@ Calling `map_column` inside a running loop raises a `RuntimeError` that points t
 DFlow passes it to Pydantic AI unchanged. Model names change often; check the
 [Pydantic AI model list](https://pydantic.dev/models/).
 
-| Model string | Key / setting | Extra | Run live by this project |
-|---|---|---|---|
-| `anthropic:claude-haiku-5-5` | `ANTHROPIC_API_KEY` | `anthropic` | Yes |
-| `typesafe:jev-latest` | `TYPESAFE_API_KEY` | `typesafe` | Yes |
-| `openai:gpt-6-luna` | `OPENAI_API_KEY` | `openai` | Not yet |
-| `google:gemini-3.5-flash-lite` | `GOOGLE_API_KEY` (or `GEMINI_API_KEY`) | `google` | Not yet |
-| `openrouter:openai/gpt-6-luna` | `OPENROUTER_API_KEY` | `openrouter` | Not yet |
-| `ollama:<model>` | `OLLAMA_BASE_URL` (your Ollama server's OpenAI-compatible URL) | `openai` | Not yet |
+| Model string | Key / setting | Extra |
+|---|---|---|
+| `openai:gpt-6-luna` | `OPENAI_API_KEY` | `openai` |
+| `anthropic:claude-haiku-5-5` | `ANTHROPIC_API_KEY` | `anthropic` |
+| `google:gemini-3.5-flash-lite` | `GOOGLE_API_KEY` (or `GEMINI_API_KEY`) | `google` |
+| `openrouter:openai/gpt-6-luna` | `OPENROUTER_API_KEY` | `openrouter` |
+| `ollama:<model>` | `OLLAMA_BASE_URL` (your Ollama server's OpenAI-compatible URL) | `openai` |
+| `typesafe:jev-latest` | `TYPESAFE_API_KEY` | `typesafe` |
 
-"Not yet" means the install and the model string are checked offline, but no real call has been
-made. `.env.example` lists these variables. To pass a key in code instead, key it by the
-model-string prefix: `DFlow(model="anthropic:claude-haiku-5-5", api_keys={"anthropic": "sk-..."})`.
+`.env.example` lists these variables. To pass a key in code instead, key it by the model-string
+prefix: `DFlow(model="anthropic:claude-haiku-5-5", api_keys={"anthropic": "sk-..."})`.
 
 When stderr is a terminal, Pydantic AI prints a banner once per process, and it checks for
 updates once a day. Set `PYDANTIC_AI_NO_BANNER=1` and `PYDANTIC_AI_NO_VERSION_CHECK=1` to turn

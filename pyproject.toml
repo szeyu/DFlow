@@ -1,6 +1,6 @@
 [project]
 name = "dflow-llm"
-version = "0.1.0"
+version = "0.1.1"
 description = "Add LLM-generated columns to a pandas DataFrame, one model call per row, from a prompt template."
 readme = "README.md"
 license = "Apache-2.0"
