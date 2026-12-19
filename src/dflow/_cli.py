@@ -64,7 +64,9 @@ def _parser() -> argparse.ArgumentParser:
         required=True,
         help='what to ask, e.g. "Summarise: {review}"; {name} is a column',
     )
-    run.add_argument("--out", required=True, type=Path, help="the file to write")
+    run.add_argument(
+        "--out", type=Path, help="the file to write; not needed to preview or estimate"
+    )
     run.add_argument(
         "--model",
         default=os.environ.get("DFLOW_MODEL"),
@@ -116,7 +118,10 @@ def _run(args: argparse.Namespace) -> int:
         _fail("no model given. Pass --model or set the DFLOW_MODEL environment variable.")
     if args.type and args.labels:
         _fail("pass --type or --labels, not both: labels already say what the answer can be.")
-    read, write = _handler(_READERS, args.input), _handler(_WRITERS, args.out)
+    read = _handler(_READERS, args.input)
+    if args.out is None and not args.estimate:
+        _fail("no output file given. Pass --out FILE.")
+    write = _handler(_WRITERS, args.out) if args.out is not None else None
 
     flow = DFlow(
         model=args.model,
@@ -133,11 +138,13 @@ def _run(args: argparse.Namespace) -> int:
                 prompt=args.prompt,
                 output_type=_output_type(args),
                 system_prompt=args.system,
+                on_error="null" if args.skip_failed else "raise",
                 web_search=args.web_search,
                 web_fetch=args.web_fetch,
             )
         )
         return 0
+    assert write is not None
     result = flow.map_column(
         read(args.input),
         prompt=args.prompt,

@@ -52,7 +52,7 @@ out = flow.map_column(
 - Braces that do not hold a column name are literal text, so JSON in a prompt needs no escaping:
   `prompt='Reply as {"label": "..."} for: {review}'`. To write a literal `{review}`, double the
   braces: `{{review}}`.
-- `{name:spec}` applies a format spec, e.g. `{price:.2f}`.
+- `{name:spec}` applies a format spec, e.g. `{price:.2f}` or `{amount:,}`.
 - `{name:document}` does the same for a PDF (path, URL or bytes).
 - `{name:image}` sends that row's image at that point in the prompt. The cell can be a file
   path, an `https://` URL or bytes. The model must accept images (decision models do not). A

@@ -12,6 +12,7 @@ Braces in a template follow three rules:
 """
 
 import difflib
+import re
 from dataclasses import dataclass
 from typing import TypeVar
 
@@ -21,6 +22,11 @@ from dflow._rows import Failed, RowJob
 
 # A brace group holding any of these is prose or JSON, never a column reference.
 _LITERAL_CHARS = frozenset("\"'{},\n")
+
+
+# Python's format mini-language: [[fill]align][sign][z][#][0][width][grouping][.precision][type].
+# A known column followed by one of these is a placeholder even when it holds a comma or a space.
+_FORMAT_SPEC = re.compile(r"(.?[<>=^])?[+\- ]?z?#?0?\d*[_,]?(\.\d+)?[a-zA-Z%]?")
 
 
 @dataclass(frozen=True)
@@ -99,9 +105,11 @@ def _as_field(inner: str, known: frozenset[str]) -> _Field | None:
     """The column a brace group refers to, None if it is literal text, ValueError if a typo."""
     if inner in known:
         return _Field(inner, "")
+    name, colon, spec = inner.partition(":")
+    if name in known and spec and (spec in FILE_KINDS or _FORMAT_SPEC.fullmatch(spec)):
+        return _Field(name, spec)
     if not inner.strip() or _LITERAL_CHARS & set(inner):
         return None
-    name, colon, spec = inner.partition(":")
     if colon and (not spec or " " in spec):
         return None
     if name in known:
