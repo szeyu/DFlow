@@ -2,7 +2,7 @@ import asyncio
 import random
 import sys
 import warnings
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, get_args
@@ -55,9 +55,8 @@ _NO_QUESTION_HINT = (
 
 @dataclass(frozen=True)
 class MapSpec:
-    """Everything one map call needs besides the DataFrame."""
+    """How one map call is run: the model, what to ask of it, and the limits it runs under."""
 
-    prompt: str
     model: Model
     system_prompt: str | None
     output_type: Any
@@ -84,8 +83,15 @@ def check_max_retries(max_retries: int) -> None:
         raise ValueError("max_retries must be 0 or more")
 
 
-async def run_jobs(spec: MapSpec, jobs: Sequence[RowJob | Failed]) -> list[RowResult]:
+async def run_jobs(
+    spec: MapSpec,
+    jobs: Sequence[RowJob | Failed],
+    record: Callable[[list[RowResult]], None],
+) -> list[RowResult]:
     """Answer every job, or apply the error policy to the ones that cannot be answered.
+
+    `record` is called once with the rows that finished, also when the call ends by raising
+    or by being interrupted, so what was paid for is known either way.
 
     A job that arrives already failed (its cell could not be used) follows the same policy as
     a failed model call, with two differences: under "raise" it is raised before any model call
@@ -133,6 +139,7 @@ async def run_jobs(spec: MapSpec, jobs: Sequence[RowJob | Failed]) -> list[RowRe
         first_error = failures.exceptions[0]
     finally:
         progress.close()
+        record([task.result() for task in tasks if _finished(task)])
     if first_error is not None:
         # TaskGroup cancels the remaining rows and wraps errors in a group; re-raise the
         # provider's own exception (outside the handler, keeping its cause) so callers can
@@ -141,6 +148,10 @@ async def run_jobs(spec: MapSpec, jobs: Sequence[RowJob | Failed]) -> list[RowRe
     results = [task.result() for task in tasks]
     _warn_failures(results)
     return results
+
+
+def _finished(task: asyncio.Task[RowResult]) -> bool:
+    return task.done() and not task.cancelled() and task.exception() is None
 
 
 def _open_cache(spec: MapSpec) -> AnswerCache | None:

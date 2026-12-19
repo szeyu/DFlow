@@ -62,7 +62,8 @@ class DFlow:
             instead of the environment variable for that provider.
 
     Attributes:
-        last_run: Rows and tokens of the most recent call, as a ``Usage``.
+        last_run: Rows and tokens of the most recent call, as a ``Usage``. After a call that
+            raised, it covers the rows that finished before the error.
         usage: The same, added up over every call made with this object.
     """
 
@@ -115,7 +116,6 @@ class DFlow:
         """
         frame = adapt(df)
         spec = self._spec(
-            prompt=prompt,
             output_type=output_type,
             system_prompt=system_prompt,
             on_error=on_error,
@@ -124,7 +124,7 @@ class DFlow:
             max_retries=max_retries,
             progress=progress,
         )
-        return frame.with_columns(column_cells(output_column, await self._run(frame, spec)))
+        return frame.with_columns(column_cells(output_column, await self._run(frame, prompt, spec)))
 
     async def amap_columns(
         self,
@@ -155,7 +155,6 @@ class DFlow:
                 "use map_column for a single value."
             )
         spec = self._spec(
-            prompt=prompt,
             output_type=output_type,
             system_prompt=system_prompt,
             on_error=on_error,
@@ -164,7 +163,9 @@ class DFlow:
             max_retries=max_retries,
             progress=progress,
         )
-        return frame.with_columns(field_cells(output_type, await self._run(frame, spec), prefix))
+        return frame.with_columns(
+            field_cells(output_type, await self._run(frame, prompt, spec), prefix)
+        )
 
     map_column = _blocking(amap_column)
     map_columns = _blocking(amap_columns)
@@ -172,7 +173,6 @@ class DFlow:
     def _spec(
         self,
         *,
-        prompt: str,
         output_type: Any,
         system_prompt: str | None,
         on_error: ErrorPolicy,
@@ -183,7 +183,6 @@ class DFlow:
     ) -> MapSpec:
         """One call's settings, with this instance's defaults filled in. MapSpec checks them."""
         return MapSpec(
-            prompt=prompt,
             model=resolve_model(model if model is not None else self.model, self.api_keys),
             system_prompt=system_prompt,
             output_type=output_type,
@@ -194,8 +193,9 @@ class DFlow:
             progress=progress if progress is not None else self.progress,
         )
 
-    async def _run(self, frame: Frame, spec: MapSpec) -> list[RowResult]:
-        results = await run_jobs(spec, build_jobs(frame, spec.prompt))
-        self.last_run = summarise(results)
+    async def _run(self, frame: Frame, prompt: str, spec: MapSpec) -> list[RowResult]:
+        return await run_jobs(spec, build_jobs(frame, prompt), self._record)
+
+    def _record(self, finished: list[RowResult]) -> None:
+        self.last_run = summarise(finished)
         self.usage += self.last_run
-        return results

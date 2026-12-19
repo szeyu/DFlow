@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 from typing import Any, Final
 
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 
 MISS: Final = object()
 """Returned by `AnswerCache.lookup` when there is no stored answer; None can be a real answer."""
@@ -33,9 +33,18 @@ class AnswerCache:
         self._stored = _load(path)
 
     def lookup(self, prompt: str) -> Any:
-        """The stored answer for this prompt, or `MISS`."""
+        """The stored answer for this prompt, or `MISS`.
+
+        An entry that no longer fits the output type (the type's rules changed, or the file
+        was edited) is a miss too, so the row is asked again and the entry replaced.
+        """
         stored = self._stored.get(self._key(prompt), MISS)
-        return MISS if stored is MISS else self._adapter.validate_python(stored)
+        if stored is MISS:
+            return MISS
+        try:
+            return self._adapter.validate_python(stored)
+        except ValidationError:
+            return MISS
 
     def store(self, prompt: str, value: Any) -> None:
         key = self._key(prompt)

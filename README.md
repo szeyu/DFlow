@@ -140,6 +140,8 @@ A few things to know:
 - Braces inside your data are never interpreted.
 - `map_column` returns a new DataFrame and leaves the input unchanged. Index and row order are
   kept.
+- If `output_column` names a column that already exists, the result has the new values in it,
+  as with any DataFrame assignment.
 - An empty cell goes into the prompt as empty text.
 - `system_prompt="..."` sets instructions for every row, and `model=` on a call overrides the
   default for that call.
@@ -365,7 +367,8 @@ df = flow.map_column(df, prompt="Summarise: {review}", output_column="summary")
 
 A stored answer is reused only when the model, the system prompt, the output type and the
 filled-in prompt are all the same. Change any of them and that row is asked again. Rows that
-failed are never stored. To start fresh, delete the file.
+failed are never stored. A stored answer that no longer fits the output type is asked again. To
+start fresh, delete the file.
 
 The file holds the model's answers as plain text, so keep it out of version control if your
 data is private.
@@ -389,7 +392,8 @@ print(flow.usage.input_tokens)
 
 On a bigger run with a cache it reads like
 `1,200 rows (200 from cache, 3 failed): 340,000 input tokens, 28,000 output tokens`. Rows
-answered from the cache and rows that failed add no tokens. Multiply the token counts by
+answered from the cache and rows that failed add no tokens. If a call raises, `last_run` covers
+the rows that finished before the error. Multiply the token counts by
 your provider's current prices to get the cost.
 
 ## When a row fails
