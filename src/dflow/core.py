@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Concatenate, ParamSpec, TypeVar
 from pydantic import BaseModel
 from pydantic_ai.models import Model
 
+from dflow._examples import with_examples
 from dflow._frames import Frame, adapt
 from dflow._models import resolve_model
 from dflow._prompts import build_jobs
@@ -179,6 +180,7 @@ class DFlow:
         progress: bool | None = None,
         web_search: bool | int = False,
         web_fetch: bool = False,
+        examples: Any = None,
     ) -> FrameT:
         """Return a copy of ``df`` with ``output_column`` filled by one model call per row.
 
@@ -195,13 +197,18 @@ class DFlow:
         ``web_fetch=True`` lets it open pages, such as a link held in a column. Both use the
         provider's own tools, so the model has to support them.
 
+        ``examples`` is a DataFrame of rows you have answered yourself: the prompt's columns plus
+        ``output_column`` holding the right answer. The model is shown each one before it
+        answers, which often helps more than rewording the prompt. Every example is sent with
+        every row, so a handful is the usual number, and they work with text prompts only.
+
         ``map_column`` is the blocking form and works in a notebook too. Inside your own async
         code, use ``await flow.amap_column(...)`` so the event loop is not held up.
         """
         frame = adapt(df)
         spec = self._spec(
             output_type=output_type,
-            system_prompt=system_prompt,
+            system_prompt=with_examples(system_prompt, examples, prompt, output_column),
             on_error=on_error,
             model=model,
             concurrency=concurrency,
@@ -227,11 +234,13 @@ class DFlow:
         web_search: bool | int = False,
         web_fetch: bool = False,
         prefix: str = "",
+        examples: Any = None,
     ) -> FrameT:
         """Return a copy of ``df`` with one new column per field of the pydantic ``output_type``.
 
         Column names are the field names, optionally prefixed with ``prefix``. The other
-        arguments work as in ``map_column``.
+        arguments work as in ``map_column``; ``examples`` needs one column per field, named as
+        the new columns will be.
 
         ``map_columns`` is the blocking form and works in a notebook too. Inside your own async
         code, use ``await flow.amap_columns(...)`` so the event loop is not held up.
@@ -244,7 +253,12 @@ class DFlow:
             )
         spec = self._spec(
             output_type=output_type,
-            system_prompt=system_prompt,
+            system_prompt=with_examples(
+                system_prompt,
+                examples,
+                prompt,
+                {field: prefix + field for field in output_type.model_fields},
+            ),
             on_error=on_error,
             model=model,
             concurrency=concurrency,
@@ -361,6 +375,7 @@ class DFlow:
         web_search: bool | int = False,
         web_fetch: bool = False,
         answer_column: str = "answer",
+        examples: Any = None,
     ) -> Score:
         """Check a prompt against rows whose right answer you already know.
 
@@ -368,6 +383,10 @@ class DFlow:
         that has one, and the result says how many of the model's answers match yours.
         ``score.misses`` is a DataFrame of the rows it got wrong, with the model's answer in
         ``answer_column``. Rows with an empty expected answer are left out and not sent.
+
+        ``examples`` works as in ``map_column``, with the right answer read from the
+        ``expected`` column. Score rows that are not among the examples, or the result flatters
+        the prompt.
 
         Use it to compare prompts or models on the same labelled rows before a full run. Do
         not put the expected column in the prompt. Text is compared without case or outer
@@ -385,7 +404,7 @@ class DFlow:
         scored = adapt(frame.keep(labelled))
         spec = self._spec(
             output_type=output_type,
-            system_prompt=system_prompt,
+            system_prompt=with_examples(system_prompt, examples, prompt, expected),
             on_error=on_error,
             model=model,
             concurrency=concurrency,
