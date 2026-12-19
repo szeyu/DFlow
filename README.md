@@ -129,23 +129,26 @@ Output (the wording depends on the model):
 | Service was slow. | The sentiment of this review is negative, as it expresses dissatisfaction with the service being slow. |
 | I live in Malaysia. | I don't see a review in your message. Could you paste the text? ... |
 
-A few things to know:
+### What you can write in a prompt
 
-- `{review}` refers to the `review` column. You can use any column, and several in one prompt.
-- A misspelled placeholder such as `{reveiw}` raises `ValueError` before any model call and
-  suggests the column you meant.
-- Other text in braces is left as written, so a JSON example in a prompt needs no escaping:
-  `prompt='Reply as {"label": "..."} for: {review}'`. To write a literal `{review}`, double the
-  braces: `{{review}}`.
-- `{price:.2f}`, `{amount:,}` or `{when:%d %b %Y}` formats the value, as in a Python f-string.
-- Braces inside your data are never interpreted.
-- `map_column` returns a new DataFrame and leaves the input unchanged. Index and row order are
-  kept.
-- If `output_column` names a column that already exists, the result has the new values in it,
-  as with any DataFrame assignment.
-- An empty cell goes into the prompt as empty text.
-- `system_prompt="..."` sets instructions for every row, and `model=` on a call overrides the
-  default for that call.
+| You write | What the model gets |
+|---|---|
+| `{review}` | That row's value in the `review` column. Use any column, and several in one prompt. |
+| `{price:.2f}`, `{amount:,}`, `{when:%d %b %Y}` | The value formatted, as in a Python f-string. |
+| `{"label": "..."}` | Exactly that text. Braces that do not name a column are left alone, so JSON needs no escaping. |
+| `{{review}}` | The literal text `{review}`. |
+| `{reveiw}` | Nothing. A misspelled column raises `ValueError` before any model call and suggests the one you meant. |
+
+An empty cell goes in as empty text, and braces inside your data are never interpreted.
+
+### What you get back
+
+- A new DataFrame. The input is unchanged, and index and row order are kept.
+- If `output_column` names a column that already exists, its values are replaced, as with any
+  DataFrame assignment.
+
+Two options you will use often: `system_prompt="..."` sets instructions for every row, and
+`model=` on a call overrides the default for that call.
 
 ## Typed output
 
