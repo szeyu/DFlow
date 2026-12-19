@@ -124,6 +124,9 @@ Calling `map_column` inside a running loop raises `RuntimeError` pointing to `am
   how many rows failed. Use this for large runs where a few failures are acceptable.
 - A setup mistake is raised with either setting, because it would fail every row: an output type
   the model does not support, a rejected API key, an unknown model name.
+- `flow.last_run` is the row and token count of the most recent call and `flow.usage` is the
+  total for that `DFlow` object. Both are a `Usage` with `rows`, `from_cache`, `failed`,
+  `input_tokens`, `output_tokens`; `print(flow.last_run)` gives a one-line summary.
 - For long runs pass `cache="answers.jsonl"` to `DFlow(...)`. Answers are saved as they arrive
   and a rerun only asks the rows that are missing. A stored answer is reused only for the same
   model, system prompt, output type and filled-in prompt. Failed rows are not stored.

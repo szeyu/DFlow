@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from pydantic_ai import Agent
+from pydantic_ai.agent import AgentRunResult
 from pydantic_ai.exceptions import (
     ModelAPIError,
     ModelAuthenticationError,
@@ -72,6 +73,9 @@ class RowJob:
 class Answered:
     index: int
     value: Any
+    input_tokens: int = 0
+    output_tokens: int = 0
+    from_cache: bool = False
 
 
 @dataclass(frozen=True)
@@ -90,18 +94,18 @@ async def run_jobs(spec: MapSpec, jobs: list[RowJob]) -> list[RowResult]:
 
     async def run_one(job: RowJob) -> RowResult:
         if cache is not None and (stored := cache.lookup(job.prompt)) is not MISS:
-            return Answered(job.index, stored)
+            return Answered(job.index, stored, from_cache=True)
         async with gate:
             try:
-                value = await _answer(agent, job.prompt, spec.max_retries)
+                run = await _answer(agent, job.prompt, spec.max_retries)
             except Exception as exc:
                 if spec.on_error == "null" and not isinstance(exc, SETUP_ERRORS):
                     return Failed(job.index, exc)
                 _annotate(exc, job)
                 raise
         if cache is not None:
-            cache.store(job.prompt, value)
-        return Answered(job.index, value)
+            cache.store(job.prompt, run.output)
+        return Answered(job.index, run.output, run.usage.input_tokens, run.usage.output_tokens)
 
     first_error: Exception | None = None
     tasks: list[asyncio.Task[RowResult]] = []
@@ -129,8 +133,8 @@ def _open_cache(spec: MapSpec) -> AnswerCache | None:
     )
 
 
-async def _answer(agent: Agent[None, Any], prompt: str, max_retries: int) -> Any:
-    """One row's answer, waiting and trying again while the provider is rate-limited or down.
+async def _answer(agent: Agent[None, Any], prompt: str, max_retries: int) -> AgentRunResult[Any]:
+    """One row's finished run, waiting and trying again while the provider is rate-limited or down.
 
     The caller holds its concurrency slot while this waits, so a rate-limited run slows down
     instead of sending the next row straight into the same limit.
@@ -138,7 +142,7 @@ async def _answer(agent: Agent[None, Any], prompt: str, max_retries: int) -> Any
     attempt = 0
     while True:
         try:
-            return (await agent.run(prompt)).output
+            return await agent.run(prompt)
         except RETRYABLE_ERRORS as exc:
             if attempt >= max_retries:
                 if max_retries:

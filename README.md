@@ -316,6 +316,28 @@ failed are never stored. To start fresh, delete the file.
 The file holds the model's answers as plain text, so keep it out of version control if your
 data is private.
 
+## What a run used
+
+After a call, `last_run` says how many rows were processed and how many tokens the provider
+counted. `usage` is the same thing added up over every call made with that `DFlow` object.
+
+```python
+df = flow.map_column(df, prompt="Summarise: {review}", output_column="summary")
+
+print(flow.last_run)
+print(flow.usage.input_tokens)
+```
+
+```text
+2 rows: 419 input tokens, 16 output tokens
+419
+```
+
+On a bigger run with a cache it reads like
+`1,200 rows (200 from cache, 3 failed): 340,000 input tokens, 28,000 output tokens`. Rows
+answered from the cache and rows that failed add no tokens. Multiply the token counts by
+your provider's current prices to get the cost.
+
 ## When a row fails
 
 - `on_error="raise"` (default): the first failure is raised with a note giving the row position,
