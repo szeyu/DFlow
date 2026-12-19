@@ -1,5 +1,6 @@
 import asyncio
 import dataclasses
+import difflib
 import functools
 import os
 from collections.abc import Callable, Coroutine, Mapping
@@ -21,6 +22,7 @@ from dflow._runner import (
     check_token_budget,
     run_jobs,
 )
+from dflow._score import Score, same
 from dflow._usage import Estimate, Meter, Usage
 
 if TYPE_CHECKING:
@@ -297,10 +299,72 @@ class DFlow:
             await run_jobs(spec, chosen, meter)
         return Estimate.scaled(meter.used, rows=frame.height, calls=len(jobs), sampled=len(chosen))
 
+    async def ascore(
+        self,
+        df: Any,
+        *,
+        prompt: str,
+        expected: str,
+        output_type: Any = str,
+        system_prompt: str | None = None,
+        on_error: ErrorPolicy = "raise",
+        model: Model | str | None = None,
+        concurrency: int | None = None,
+        max_retries: int | None = None,
+        progress: bool | None = None,
+        web_search: bool | int = False,
+        web_fetch: bool = False,
+        answer_column: str = "answer",
+    ) -> Score:
+        """Check a prompt against rows whose right answer you already know.
+
+        ``expected`` names the column holding your own answers. The prompt is run on every row
+        that has one, and the result says how many of the model's answers match yours.
+        ``score.misses`` is a DataFrame of the rows it got wrong, with the model's answer in
+        ``answer_column``. Rows with an empty expected answer are left out and not sent.
+
+        Use it to compare prompts or models on the same labelled rows before a full run. Do
+        not put the expected column in the prompt. Text is compared without case or outer
+        spaces; it suits labels, yes/no and numbers, not free text. ``score`` is the blocking
+        form.
+        """
+        frame = adapt(df)
+        if expected not in frame.columns:
+            close = difflib.get_close_matches(expected, frame.columns, n=1)
+            hint = f" Did you mean {close[0]!r}?" if close else ""
+            raise ValueError(
+                f"expected={expected!r} is not a column.{hint} Available: {frame.columns}."
+            )
+        labelled = [value is not None for value in frame.values(expected)]
+        scored = adapt(frame.keep(labelled))
+        spec = self._spec(
+            output_type=output_type,
+            system_prompt=system_prompt,
+            on_error=on_error,
+            model=model,
+            concurrency=concurrency,
+            max_retries=max_retries,
+            progress=progress,
+            web_search=web_search,
+            web_fetch=web_fetch,
+        )
+        answers = column_cells(answer_column, await self._run(scored, prompt, spec))
+        matches = [
+            same(want, got)
+            for want, got in zip(scored.values(expected), answers[answer_column], strict=True)
+        ]
+        return Score(
+            rows=scored.height,
+            matched=sum(matches),
+            skipped=frame.height - scored.height,
+            misses=adapt(scored.with_columns(answers)).keep([not match for match in matches]),
+        )
+
     map_column = _blocking(amap_column)
     map_columns = _blocking(amap_columns)
     filter = _blocking(afilter)
     estimate = _blocking(aestimate)
+    score = _blocking(ascore)
 
     def preview(self, df: Any, *, prompt: str, n: int = 3) -> list[str]:
         """The prompts the first ``n`` rows would send, without calling a model.

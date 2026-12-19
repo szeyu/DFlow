@@ -181,6 +181,40 @@ The real run of those 40 rows used 9,551 input tokens. The sample rows are sprea
 frame, repeated rows are counted once, and the five calls are paid for. If your rows vary a lot
 in length, pass a bigger `sample=`. On the command line, add `--estimate`.
 
+## Scoring a prompt
+
+Label a few dozen rows by hand, and `score` tells you how often the model agrees with you.
+`expected` names the column that holds your answers.
+
+```python
+score = flow.score(
+    labelled,
+    prompt="Should this support ticket be escalated? {ticket}",
+    expected="label",
+    output_type=Literal["escalate", "normal"],
+)
+print(score)
+print(score.misses)
+```
+
+```text
+8 of 10 match (80%)
+                                                       ticket  label   answer
+              This is the worst service ever, I am furious!!! normal escalate
+Your site has been down all morning and I am losing patience. normal escalate
+```
+
+The misses show what to fix: here the model escalates on an angry tone. After the prompt said
+when to escalate, the same ten rows scored 10 of 10. Score again after changing a prompt or a
+model, and the change is measured.
+
+- `score.accuracy` is the share that matched, and `score.misses` is a DataFrame of the rows the
+  model got wrong.
+- Rows with an empty expected answer are left out and not sent.
+- Text is compared without minding case or outer spaces. It suits labels, yes/no and numbers.
+  Free text will rarely match word for word.
+- Keep the expected column out of the prompt.
+
 ## pandas and polars
 
 Pass either kind of DataFrame and you get the same kind back. Everything on this page works the
@@ -732,6 +766,7 @@ of them without a key.
 | [`decision_model.py`](https://github.com/szeyu/DFlow/blob/main/skills/dflow/examples/decision_model.py) | Yes/no, labels, probability and multi-label on Jev |
 | [`rubric_scoring.py`](https://github.com/szeyu/DFlow/blob/main/skills/dflow/examples/rubric_scoring.py) | Scoring on a scale described in words |
 | [`two_models.py`](https://github.com/szeyu/DFlow/blob/main/skills/dflow/examples/two_models.py) | A different model for each column, each with its own token count |
+| [`score_a_prompt.py`](https://github.com/szeyu/DFlow/blob/main/skills/dflow/examples/score_a_prompt.py) | Measuring a prompt against rows you labelled, and seeing what it gets wrong |
 | [`filter_then_reply.py`](https://github.com/szeyu/DFlow/blob/main/skills/dflow/examples/filter_then_reply.py) | Preview a prompt, keep matching rows, then write replies; budget and cost |
 | [`polars_frame.py`](https://github.com/szeyu/DFlow/blob/main/skills/dflow/examples/polars_frame.py) | The same calls on a polars DataFrame |
 | [`image_column.py`](https://github.com/szeyu/DFlow/blob/main/skills/dflow/examples/image_column.py) | Asking about a picture in each row |

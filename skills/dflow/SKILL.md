@@ -138,6 +138,10 @@ Calling `map_column` inside a running loop raises `RuntimeError` pointing to `am
   total for that `DFlow` object. Both are a `Usage` with `rows`, `from_cache`, `failed`,
   `input_tokens`, `output_tokens`, and `cost` (estimated US dollars, or None when the price is
   unknown); `print(flow.last_run)` gives a one-line summary.
+- `flow.score(df, prompt=..., expected="label", output_type=...)` runs the prompt on rows that
+  already have the right answer in the `expected` column and returns a `Score`: `matched`, `rows`,
+  `accuracy`, and `misses` (a frame of the wrong rows with the model's `answer`). Use it to compare
+  prompts or models. For labels, yes/no and numbers, not free text.
 - `flow.estimate(df, prompt=...)` runs 5 sample rows and returns an `Estimate` of the tokens and
   cost for the whole frame (`--estimate` on the command line).
 - `flow.preview(df, prompt=..., n=3)` returns the prompts the first rows would send, with no
@@ -284,6 +288,7 @@ Runnable scripts in `examples/`:
 | `decision_model.py` | Yes/no, labels, probability and multi-label on Jev |
 | `rubric_scoring.py` | Scoring on a scale described in words |
 | `two_models.py` | A different model for each column, each with its own token count |
+| `score_a_prompt.py` | Measuring a prompt against rows you labelled, and seeing what it gets wrong |
 | `filter_then_reply.py` | Preview a prompt, keep matching rows, then write replies; budget and cost |
 | `polars_frame.py` | The same calls on a polars DataFrame |
 | `image_column.py` | Asking about a picture in each row |
