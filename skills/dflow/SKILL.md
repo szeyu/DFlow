@@ -136,6 +136,8 @@ Calling `map_column` inside a running loop raises `RuntimeError` pointing to `am
 - `flow.last_run` is the row and token count of the most recent call and `flow.usage` is the
   total for that `DFlow` object. Both are a `Usage` with `rows`, `from_cache`, `failed`,
   `input_tokens`, `output_tokens`; `print(flow.last_run)` gives a one-line summary.
+- `flow.filter(df, prompt="Is this a complaint? {review}")` returns only the rows the model
+  says yes to, with no new column (`afilter` in notebooks).
 - There is also a `dflow` command for one column on a file, no Python needed:
   `dflow run in.csv --prompt "...{col}..." --out out.csv --model provider:name`, with `--labels`,
   `--type`, `--cache`, `--token-budget`, `--web-search`, `--skip-failed`.

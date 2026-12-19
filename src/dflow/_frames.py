@@ -28,6 +28,10 @@ class Frame(Protocol):
         """A new native DataFrame with these columns added; the wrapped frame is not changed."""
         ...
 
+    def keep(self, rows: list[bool]) -> Any:
+        """A new native DataFrame holding only the rows marked True, in their original order."""
+        ...
+
 
 class PandasFrame:
     def __init__(self, df: pd.DataFrame) -> None:
@@ -50,6 +54,9 @@ class PandasFrame:
         for name, cells in new.items():
             out[name] = pd.Series(cells, index=self._df.index)
         return out
+
+    def keep(self, rows: list[bool]) -> pd.DataFrame:
+        return self._df.loc[pd.Series(rows, index=self._df.index, dtype=bool)].copy()
 
 
 class PolarsFrame:
@@ -74,6 +81,11 @@ class PolarsFrame:
         return self._df.with_columns(
             [pl.Series(name, cells, strict=False) for name, cells in new.items()]
         )
+
+    def keep(self, rows: list[bool]) -> Any:
+        import polars as pl
+
+        return self._df.filter(pl.Series(rows, dtype=pl.Boolean))
 
 
 def adapt(df: object) -> Frame:
