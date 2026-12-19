@@ -72,6 +72,9 @@ class DFlow:
             and output together, over all its calls. A row that is not sent fails with
             ``TokenBudgetExceeded`` and follows ``on_error``. Calls already in flight when
             the budget is reached still finish, so the total can end a little above it.
+        ask_repeats: Rows whose filled-in prompt is exactly the same are sent once per call
+            and share the answer. Set this to True to send every row, for example when each
+            row should get a different made-up answer to the same prompt.
         api_keys: Optional keys by model-string prefix, e.g. ``{"anthropic": "sk-..."}``, used
             instead of the environment variable for that provider.
 
@@ -90,6 +93,7 @@ class DFlow:
         cache: str | os.PathLike[str] | None = None,
         progress: bool = False,
         token_budget: int | None = None,
+        ask_repeats: bool = False,
         api_keys: Mapping[str, str] | None = None,
     ) -> None:
         check_concurrency(concurrency)
@@ -101,6 +105,7 @@ class DFlow:
         self.cache = Path(cache) if cache is not None else None
         self.progress = progress
         self.token_budget = token_budget
+        self.ask_repeats = ask_repeats
         self.api_keys = dict(api_keys or {})
         self.last_run = Usage()
         self.usage = Usage()
@@ -262,6 +267,7 @@ class DFlow:
             on_error=on_error,
             cache=self.cache,
             token_budget=self.token_budget,
+            ask_repeats=self.ask_repeats,
             tokens_spent=self.usage.input_tokens + self.usage.output_tokens,
             progress=progress if progress is not None else self.progress,
             web_searches=_DEFAULT_SEARCHES if web_search is True else int(web_search),

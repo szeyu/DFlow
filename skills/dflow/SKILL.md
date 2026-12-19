@@ -144,6 +144,8 @@ Calling `map_column` inside a running loop raises `RuntimeError` pointing to `am
 - `web_search=True` on a call lets the model search the web per row (3 searches; pass a number
   to change it) and `web_fetch=True` lets it open pages such as a link in a column. They need a
   model with those tools (not decision models, not the `test` model) and use many more tokens.
+- Rows with an identical filled-in prompt are sent once per call and share the answer. Use
+  `DFlow(..., ask_repeats=True)` when each row needs its own answer to the same prompt.
 - `token_budget=N` on `DFlow(...)` stops sending rows once that object has used N tokens.
   Unsent rows fail with `dflow.TokenBudgetExceeded` and follow `on_error`.
 - For long runs pass `cache="answers.jsonl"` to `DFlow(...)`. Answers are saved as they arrive

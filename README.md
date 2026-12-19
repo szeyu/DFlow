@@ -432,6 +432,19 @@ The bar comes from [tqdm](https://github.com/tqdm/tqdm) when you have it install
 works in notebooks too. Without tqdm you get a plain line about every tenth of the way, such
 as `DFlow: 10/20 rows`.
 
+## Repeated rows
+
+Rows whose filled-in prompt is exactly the same are sent once per call and share the answer, so
+a column with many repeated values costs only as many calls as it has different values. The
+report shows how many rows were saved this way. Here ten rows held three different products:
+
+```text
+10 rows (7 repeated): 682 input tokens, 34 output tokens
+```
+
+If every row should get its own answer to the same prompt, for example "invent a product
+name", pass `DFlow(..., ask_repeats=True)`.
+
 ## Rate limits and retries
 
 When a provider answers with a rate-limit, overload, server or connection error, DFlow waits and
