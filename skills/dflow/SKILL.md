@@ -145,9 +145,10 @@ Calling `map_column` inside a running loop raises `RuntimeError` pointing to `am
 - There is also a `dflow` command for one column on a file, no Python needed:
   `dflow run in.csv --prompt "...{col}..." --out out.csv --model provider:name`, with `--labels`,
   `--type`, `--cache`, `--token-budget`, `--web-search`, `--skip-failed`.
-- `web_search=True` on a call lets the model search the web per row (3 searches; pass a number
-  to change it) and `web_fetch=True` lets it open pages such as a link in a column. They need a
-  model with those tools (not decision models, not the `test` model) and use many more tokens.
+- `web_search=True` on a call lets the model search the web per row, and `web_fetch=True` lets
+  it open pages such as a link in a column. Search works on Claude, GPT and Gemini; fetch on
+  Claude and Gemini only. Neither works on decision models or the `test` model. A number
+  (`web_search=3`) caps searches per row on Claude only. Both use many more tokens.
 - Rows with an identical filled-in prompt are sent once per call and share the answer. Use
   `DFlow(..., ask_repeats=True)` when each row needs its own answer to the same prompt.
 - `DFlow(..., batch=True)` sends rows through the provider's batch API: about half the price,

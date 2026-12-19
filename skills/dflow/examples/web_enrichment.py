@@ -2,9 +2,9 @@
 
 Run: uv run --extra anthropic skills/dflow/examples/web_enrichment.py
 
-web_search=True lets the model search for each row (up to three searches; pass a number for a
-different limit). web_fetch=True lets it open pages, such as a link held in a column. Both are
-the provider's own tools, so the model has to support them; decision models do not.
+web_search=True lets the model search for each row. web_fetch=True lets it open pages, such as
+a link held in a column. Both are the provider's own tools, so the model has to support them:
+search works on Claude, GPT and Gemini models, opening pages on Claude and Gemini.
 
 A row that searches uses thousands of input tokens and each search is billed by the provider,
 so this script sets a token budget and prints what it used.

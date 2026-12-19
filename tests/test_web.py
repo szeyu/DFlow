@@ -37,14 +37,14 @@ def test_no_web_tools_unless_asked() -> None:
     assert offered == [[]]
 
 
-def test_web_search_lets_each_row_search_up_to_three_times() -> None:
+def test_web_search_sets_no_limit_so_it_works_on_every_provider() -> None:
     model, offered = web_model()
 
     DFlow(model=model).map_column(DF, prompt="{company}", output_column="x", web_search=True)
 
     (tool,) = offered[0]
     assert isinstance(tool, WebSearchTool)
-    assert tool.max_uses == 3
+    assert tool.max_uses is None
 
 
 def test_web_search_takes_the_number_of_searches_a_row_may_make() -> None:

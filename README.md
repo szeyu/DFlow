@@ -274,9 +274,12 @@ pages = flow.map_column(
 )
 ```
 
-- `web_search=True` allows three searches per row. Pass a number for a different limit.
-- Both use the provider's own tools, so the model has to support them. Claude, GPT and Gemini
-  models do; decision models such as Jev do not and say so.
+- Both use the provider's own tools, so it depends on the model. Search works on Claude, GPT
+  and Gemini models. Opening pages works on Claude and Gemini; OpenAI has no such tool.
+  Decision models such as Jev have neither. A model that lacks one says so before any row is
+  sent.
+- `web_search=3` caps the searches per row. Claude models support a cap; OpenAI and Gemini
+  models reject it, so use `True` with them.
 - It costs more than a plain call. The three rows above used about 51,000 input tokens, and
   providers bill each search. Set a [token budget](#token-budget) for a large frame.
 - Answers come from the live web, so check a sample before trusting a whole column.
