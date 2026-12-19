@@ -1,9 +1,11 @@
 import asyncio
 import random
+import sys
+import warnings
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 from pydantic_ai import Agent, UserContent
 from pydantic_ai.agent import AgentRunResult
@@ -21,6 +23,7 @@ from pydantic_ai.models import Model
 
 from dflow._cache import MISS, AnswerCache
 from dflow._progress import open_progress
+from dflow._rows import Answered, Failed, RowJob, RowResult
 
 ErrorPolicy = Literal["raise", "null"]
 
@@ -52,9 +55,8 @@ _NO_QUESTION_HINT = (
 
 @dataclass(frozen=True)
 class MapSpec:
-    """Everything one map call needs besides the DataFrame."""
+    """How one map call is run: the model, what to ask of it, and the limits it runs under."""
 
-    prompt: str
     model: Model
     system_prompt: str | None
     output_type: Any
@@ -64,42 +66,50 @@ class MapSpec:
     cache: Path | None
     progress: bool
 
-
-@dataclass(frozen=True)
-class RowJob:
-    index: int
-    """Row position in the DataFrame, not its index label, so duplicate labels are safe."""
-    prompt: str | Callable[[], Sequence[UserContent]]
-    """The text to send, or a function that builds text and images when the row is sent."""
-    key: str
-    """Text that identifies this prompt, images included; what an answer is cached under."""
+    def __post_init__(self) -> None:
+        if self.on_error not in get_args(ErrorPolicy):
+            raise ValueError(f"on_error must be 'raise' or 'null', got {self.on_error!r}")
+        check_concurrency(self.concurrency)
+        check_max_retries(self.max_retries)
 
 
-@dataclass(frozen=True)
-class Answered:
-    index: int
-    value: Any
-    input_tokens: int = 0
-    output_tokens: int = 0
-    from_cache: bool = False
+def check_concurrency(concurrency: int) -> None:
+    if concurrency < 1:
+        raise ValueError("concurrency must be at least 1")
 
 
-@dataclass(frozen=True)
-class Failed:
-    index: int
-    error: Exception
+def check_max_retries(max_retries: int) -> None:
+    if max_retries < 0:
+        raise ValueError("max_retries must be 0 or more")
 
 
-RowResult = Answered | Failed
+async def run_jobs(
+    spec: MapSpec,
+    jobs: Sequence[RowJob | Failed],
+    record: Callable[[list[RowResult]], None],
+) -> list[RowResult]:
+    """Answer every job, or apply the error policy to the ones that cannot be answered.
 
+    `record` is called once with the rows that finished, also when the call ends by raising
+    or by being interrupted, so what was paid for is known either way.
 
-async def run_jobs(spec: MapSpec, jobs: list[RowJob]) -> list[RowResult]:
+    A job that arrives already failed (its cell could not be used) follows the same policy as
+    a failed model call, with two differences: under "raise" it is raised before any model call
+    is paid for, and if no row at all could be built that is a mistake in the setup, so it is
+    raised whatever the policy.
+    """
+    unusable = [job for job in jobs if isinstance(job, Failed)]
+    if unusable and (spec.on_error == "raise" or len(unusable) == len(jobs)):
+        _annotate(unusable[0].error, unusable[0].index)
+        raise unusable[0].error
     agent = Agent(spec.model, output_type=spec.output_type, instructions=spec.system_prompt)
     gate = asyncio.Semaphore(spec.concurrency)
     cache = _open_cache(spec)
     progress = open_progress(len(jobs), spec.progress)
 
-    async def run_one(job: RowJob) -> RowResult:
+    async def run_one(job: RowJob | Failed) -> RowResult:
+        if isinstance(job, Failed):
+            return job
         if cache is not None and (stored := cache.lookup(job.key)) is not MISS:
             return Answered(job.index, stored, from_cache=True)
         async with gate:
@@ -109,13 +119,13 @@ async def run_jobs(spec: MapSpec, jobs: list[RowJob]) -> list[RowResult]:
             except Exception as exc:
                 if spec.on_error == "null" and not isinstance(exc, SETUP_ERRORS):
                     return Failed(job.index, exc)
-                _annotate(exc, job)
+                _annotate(exc, job.index)
                 raise
         if cache is not None:
             cache.store(job.key, run.output)
         return Answered(job.index, run.output, run.usage.input_tokens, run.usage.output_tokens)
 
-    async def run_and_count(job: RowJob) -> RowResult:
+    async def run_and_count(job: RowJob | Failed) -> RowResult:
         result = await run_one(job)
         progress.advance()
         return result
@@ -129,12 +139,19 @@ async def run_jobs(spec: MapSpec, jobs: list[RowJob]) -> list[RowResult]:
         first_error = failures.exceptions[0]
     finally:
         progress.close()
+        record([task.result() for task in tasks if _finished(task)])
     if first_error is not None:
         # TaskGroup cancels the remaining rows and wraps errors in a group; re-raise the
         # provider's own exception (outside the handler, keeping its cause) so callers can
         # catch it by its usual type.
         raise first_error
-    return [task.result() for task in tasks]
+    results = [task.result() for task in tasks]
+    _warn_failures(results)
+    return results
+
+
+def _finished(task: asyncio.Task[RowResult]) -> bool:
+    return task.done() and not task.cancelled() and task.exception() is None
 
 
 def _open_cache(spec: MapSpec) -> AnswerCache | None:
@@ -176,7 +193,37 @@ def _retry_delay(exc: ModelAPIError, attempt: int) -> float:
     return min(2.0**attempt, _BACKOFF_CAP_SECONDS) * random.uniform(0.5, 1.0)
 
 
-def _annotate(exc: Exception, job: RowJob) -> None:
-    exc.add_note(f"dflow: raised while processing row {job.index} (0-based position)")
+def _annotate(exc: Exception, row: int) -> None:
+    exc.add_note(f"dflow: raised while processing row {row} (0-based position)")
     if _NO_QUESTION_MARKER in str(exc):
         exc.add_note(_NO_QUESTION_HINT)
+
+
+def _warn_failures(results: list[RowResult]) -> None:
+    failed = [r for r in results if isinstance(r, Failed)]
+    if not failed:
+        return
+    first = failed[0]
+    filename, lineno = _caller()
+    warnings.warn_explicit(
+        f"{len(failed)} of {len(results)} rows failed and were left empty; "
+        f"first failure at row {first.index}: {first.error!r}",
+        RuntimeWarning,
+        filename,
+        lineno,
+    )
+
+
+_INTERNAL = (str(Path(__file__).parent), str(Path(asyncio.__file__).parent))
+
+
+def _caller() -> tuple[str, int]:
+    """The file and line of the code that called DFlow, past DFlow's and asyncio's own frames.
+
+    A fixed stack depth cannot find it: the sync methods run through asyncio and the async
+    ones do not.
+    """
+    frame = sys._getframe(1)
+    while frame.f_back is not None and frame.f_code.co_filename.startswith(_INTERNAL):
+        frame = frame.f_back
+    return frame.f_code.co_filename, frame.f_lineno

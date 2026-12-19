@@ -1,18 +1,18 @@
 import asyncio
+import functools
 import os
-import warnings
-from collections.abc import Mapping
+from collections.abc import Callable, Coroutine, Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TypeVar, get_args
+from typing import TYPE_CHECKING, Any, Concatenate, ParamSpec, TypeVar
 
 from pydantic import BaseModel
 from pydantic_ai.models import Model
 
 from dflow._frames import Frame, adapt
 from dflow._models import resolve_model
-from dflow._outputs import column_cells, field_cells
 from dflow._prompts import build_jobs
-from dflow._runner import ErrorPolicy, Failed, MapSpec, RowResult, run_jobs
+from dflow._rows import RowResult, column_cells, field_cells
+from dflow._runner import ErrorPolicy, MapSpec, check_concurrency, check_max_retries, run_jobs
 from dflow._usage import Usage, summarise
 
 if TYPE_CHECKING:
@@ -20,6 +20,27 @@ if TYPE_CHECKING:
     import polars as pl
 
 FrameT = TypeVar("FrameT", "pd.DataFrame", "pl.DataFrame")
+P = ParamSpec("P")
+
+
+def _blocking(
+    method: Callable[Concatenate["DFlow", FrameT, P], Coroutine[Any, Any, FrameT]],
+) -> Callable[Concatenate["DFlow", FrameT, P], FrameT]:
+    """The blocking form of an async method: same arguments, same documentation."""
+
+    @functools.wraps(method)
+    def run(self: "DFlow", *args: Any, **kwargs: Any) -> Any:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return asyncio.run(method(self, *args, **kwargs))
+        raise RuntimeError(
+            f"This sync DFlow method was called inside a running event loop (for example a "
+            f"Jupyter notebook). Use the async variant instead: "
+            f"`await flow.{method.__name__}(...)`."
+        )
+
+    return run  # type: ignore[return-value]
 
 
 class DFlow:
@@ -41,7 +62,8 @@ class DFlow:
             instead of the environment variable for that provider.
 
     Attributes:
-        last_run: Rows and tokens of the most recent call, as a ``Usage``.
+        last_run: Rows and tokens of the most recent call, as a ``Usage``. After a call that
+            raised, it covers the rows that finished before the error.
         usage: The same, added up over every call made with this object.
     """
 
@@ -55,8 +77,8 @@ class DFlow:
         progress: bool = False,
         api_keys: Mapping[str, str] | None = None,
     ) -> None:
-        _check_concurrency(concurrency)
-        _check_max_retries(max_retries)
+        check_concurrency(concurrency)
+        check_max_retries(max_retries)
         self.model = model
         self.concurrency = concurrency
         self.max_retries = max_retries
@@ -66,7 +88,7 @@ class DFlow:
         self.last_run = Usage()
         self.usage = Usage()
 
-    def map_column(
+    async def amap_column(
         self,
         df: FrameT,
         *,
@@ -83,83 +105,26 @@ class DFlow:
         """Return a copy of ``df`` with ``output_column`` filled by one model call per row.
 
         ``prompt`` is a template whose ``{placeholders}`` name columns of ``df``. Other text in
-        braces, such as JSON, is kept as written.
+        braces, such as JSON, is kept as written, and ``{name:image}`` sends that row's image.
         ``output_type`` is anything Pydantic AI accepts as an output type (``str``,
         ``Literal[...]``, ``int``, a pydantic model, ...). ``on_error="null"`` leaves a failed
         row's cell empty; a mistake in the setup (unsupported output type, rejected key, unknown
-        model) is raised either way. Use ``amap_column`` inside a running event loop such as a
-        Jupyter notebook.
+        model) is raised either way.
+
+        ``map_column`` is the blocking form. Inside a running event loop, such as a Jupyter
+        notebook, use ``await flow.amap_column(...)``.
         """
-        _refuse_running_loop("amap_column")
-        return asyncio.run(
-            self.amap_column(
-                df,
-                prompt=prompt,
-                output_column=output_column,
-                output_type=output_type,
-                system_prompt=system_prompt,
-                on_error=on_error,
-                model=model,
-                concurrency=concurrency,
-                max_retries=max_retries,
-                progress=progress,
-            )
-        )
-
-    def map_columns(
-        self,
-        df: FrameT,
-        *,
-        prompt: str,
-        output_type: type[BaseModel],
-        system_prompt: str | None = None,
-        on_error: ErrorPolicy = "raise",
-        model: Model | str | None = None,
-        concurrency: int | None = None,
-        max_retries: int | None = None,
-        progress: bool | None = None,
-        prefix: str = "",
-    ) -> FrameT:
-        """Return a copy of ``df`` with one new column per field of the pydantic ``output_type``.
-
-        Column names are the field names, optionally prefixed with ``prefix``.
-        """
-        _refuse_running_loop("amap_columns")
-        return asyncio.run(
-            self.amap_columns(
-                df,
-                prompt=prompt,
-                output_type=output_type,
-                system_prompt=system_prompt,
-                on_error=on_error,
-                model=model,
-                concurrency=concurrency,
-                max_retries=max_retries,
-                progress=progress,
-                prefix=prefix,
-            )
-        )
-
-    async def amap_column(
-        self,
-        df: FrameT,
-        *,
-        prompt: str,
-        output_column: str,
-        output_type: Any = str,
-        system_prompt: str | None = None,
-        on_error: ErrorPolicy = "raise",
-        model: Model | str | None = None,
-        concurrency: int | None = None,
-        max_retries: int | None = None,
-        progress: bool | None = None,
-    ) -> FrameT:
-        """Async version of ``map_column``, for notebooks and other running event loops."""
         frame = adapt(df)
         spec = self._spec(
-            prompt, output_type, system_prompt, on_error, model, concurrency, max_retries, progress
+            output_type=output_type,
+            system_prompt=system_prompt,
+            on_error=on_error,
+            model=model,
+            concurrency=concurrency,
+            max_retries=max_retries,
+            progress=progress,
         )
-        return frame.with_columns(column_cells(output_column, await self._run(frame, spec)))
+        return frame.with_columns(column_cells(output_column, await self._run(frame, prompt, spec)))
 
     async def amap_columns(
         self,
@@ -175,7 +140,14 @@ class DFlow:
         progress: bool | None = None,
         prefix: str = "",
     ) -> FrameT:
-        """Async version of ``map_columns``, for notebooks and other running event loops."""
+        """Return a copy of ``df`` with one new column per field of the pydantic ``output_type``.
+
+        Column names are the field names, optionally prefixed with ``prefix``. The other
+        arguments work as in ``map_column``.
+
+        ``map_columns`` is the blocking form. Inside a running event loop, such as a Jupyter
+        notebook, use ``await flow.amap_columns(...)``.
+        """
         frame = adapt(df)
         if not (isinstance(output_type, type) and issubclass(output_type, BaseModel)):
             raise TypeError(
@@ -183,13 +155,24 @@ class DFlow:
                 "use map_column for a single value."
             )
         spec = self._spec(
-            prompt, output_type, system_prompt, on_error, model, concurrency, max_retries, progress
+            output_type=output_type,
+            system_prompt=system_prompt,
+            on_error=on_error,
+            model=model,
+            concurrency=concurrency,
+            max_retries=max_retries,
+            progress=progress,
         )
-        return frame.with_columns(field_cells(output_type, await self._run(frame, spec), prefix))
+        return frame.with_columns(
+            field_cells(output_type, await self._run(frame, prompt, spec), prefix)
+        )
+
+    map_column = _blocking(amap_column)
+    map_columns = _blocking(amap_columns)
 
     def _spec(
         self,
-        prompt: str,
+        *,
         output_type: Any,
         system_prompt: str | None,
         on_error: ErrorPolicy,
@@ -198,15 +181,8 @@ class DFlow:
         max_retries: int | None,
         progress: bool | None,
     ) -> MapSpec:
-        """Check one call's settings and fill in this instance's defaults."""
-        if on_error not in get_args(ErrorPolicy):
-            raise ValueError(f"on_error must be 'raise' or 'null', got {on_error!r}")
-        if concurrency is not None:
-            _check_concurrency(concurrency)
-        if max_retries is not None:
-            _check_max_retries(max_retries)
+        """One call's settings, with this instance's defaults filled in. MapSpec checks them."""
         return MapSpec(
-            prompt=prompt,
             model=resolve_model(model if model is not None else self.model, self.api_keys),
             system_prompt=system_prompt,
             output_type=output_type,
@@ -217,42 +193,9 @@ class DFlow:
             progress=progress if progress is not None else self.progress,
         )
 
-    async def _run(self, frame: Frame, spec: MapSpec) -> list[RowResult]:
-        results = await run_jobs(spec, build_jobs(frame, spec.prompt))
-        self.last_run = summarise(results)
+    async def _run(self, frame: Frame, prompt: str, spec: MapSpec) -> list[RowResult]:
+        return await run_jobs(spec, build_jobs(frame, prompt), self._record)
+
+    def _record(self, finished: list[RowResult]) -> None:
+        self.last_run = summarise(finished)
         self.usage += self.last_run
-        _warn_failures(results)
-        return results
-
-
-def _check_concurrency(concurrency: int) -> None:
-    if concurrency < 1:
-        raise ValueError("concurrency must be at least 1")
-
-
-def _check_max_retries(max_retries: int) -> None:
-    if max_retries < 0:
-        raise ValueError("max_retries must be 0 or more")
-
-
-def _refuse_running_loop(async_name: str) -> None:
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        return
-    raise RuntimeError(
-        f"This sync DFlow method was called inside a running event loop (for example a Jupyter "
-        f"notebook). Use the async variant instead: `await flow.{async_name}(...)`."
-    )
-
-
-def _warn_failures(results: list[RowResult]) -> None:
-    failed = [r for r in results if isinstance(r, Failed)]
-    if failed:
-        first = failed[0]
-        warnings.warn(
-            f"{len(failed)} of {len(results)} rows failed and were left empty; "
-            f"first failure at row {first.index}: {first.error!r}",
-            RuntimeWarning,
-            stacklevel=4,
-        )

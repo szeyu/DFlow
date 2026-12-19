@@ -468,3 +468,13 @@ def test_unsupported_frame_type_is_rejected() -> None:
             prompt="{review}",
             output_column="x",
         )
+
+
+def test_the_frame_can_be_passed_by_name() -> None:
+    model, _calls = counting_model()
+
+    out = DFlow(model=model).map_column(
+        df=pd.DataFrame({"review": ["a"]}), prompt="{review}", output_column="x"
+    )
+
+    assert list(out.columns) == ["review", "x"]

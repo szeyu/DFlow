@@ -148,3 +148,22 @@ def test_no_cache_file_is_written_unless_asked(tmp_path: Path, monkeypatch) -> N
     DFlow(model=model).map_column(DF, prompt="{review}", output_column="x")
 
     assert list(tmp_path.iterdir()) == []
+
+
+def test_a_stored_answer_that_no_longer_fits_the_type_is_asked_again(tmp_path: Path) -> None:
+    cache = tmp_path / "answers.jsonl"
+    calls: list[str] = []
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        calls.append(prompt_of(messages))
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"response": 7})])
+
+    flow = DFlow(model=FunctionModel(respond, model_name="ints"), cache=cache)
+    row = DF.head(1)
+    flow.map_column(row, prompt="{review}", output_column="n", output_type=int)
+    cache.write_text(cache.read_text().replace('"value": 7', '"value": "seven"'))
+
+    out = flow.map_column(row, prompt="{review}", output_column="n", output_type=int)
+
+    assert out["n"].tolist() == [7]
+    assert len(calls) == 2

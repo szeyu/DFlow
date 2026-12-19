@@ -78,3 +78,14 @@ def test_usage_reads_as_a_sentence() -> None:
     assert str(Usage(rows=2, input_tokens=20, output_tokens=4)) == (
         "2 rows: 20 input tokens, 4 output tokens"
     )
+
+
+def test_a_call_that_raises_still_reports_the_rows_it_paid_for() -> None:
+    flow = DFlow(model=metered_model(fail_on="c"), concurrency=1)
+    flow.map_column(DF.head(1), prompt="{review}", output_column="x")
+
+    with pytest.raises(RuntimeError, match="provider exploded"):
+        flow.map_column(DF, prompt="{review}", output_column="x")
+
+    assert flow.last_run == Usage(rows=2, input_tokens=20, output_tokens=4)
+    assert flow.usage == Usage(rows=3, input_tokens=30, output_tokens=6)
